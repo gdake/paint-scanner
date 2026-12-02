@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>[hidden]{display:none!important}img{max-width:100%}</style>
+</head><body>
+<title>Paint Inventory</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, used one-handed at the paint rack
+   IDEA a retail shelf tag: colour chip, code in big numerals, brand/line small
+   PICTURE the current paint's swatch as a large tag that fills with its colour
+   COLOUR white ground, black ink, the paint's own colour leads; status green/amber/grey
+   TYPE Archivo wide 800 for codes + Archivo text
+   LAYOUT phone: scan/search bar, tag, three status buttons, list below; laptop: tag left, list right */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#666,#9a9a9a);--line:light-dark(#ddd,#2c2c2c);--panel:light-dark(#f4f4f2,#1b1b1b);--own:#1f8a4c;--want:#d98a00;--used:#7a7a7a;--acc:#e4002b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:12px max(4vw,16px,env(safe-area-inset-right,0px)) 40px max(4vw,16px,env(safe-area-inset-left,0px))}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;margin:4px 0;font-stretch:112%;font-weight:800}
+.sync{font-size:13px;color:var(--mute)}
+.sync b{font-weight:600}
+.bar{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:8px;margin:10px 0 14px}
+.scan{display:flex;align-items:center;gap:8px;background:var(--ink);color:var(--bg);border-radius:10px;padding:0 18px;height:64px;font-weight:700;font-size:18px;cursor:pointer;white-space:nowrap}
+.scan svg{width:30px;height:30px}
+.scan{border:0;font-family:inherit}
+.scan.id{background:var(--panel);color:var(--ink);border:1.5px solid var(--line)}
+.scan[disabled]{opacity:.5}
+.live{position:fixed;inset:0;z-index:10;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px)}
+.live[hidden]{display:none}
+.live video{width:100%;max-width:640px;max-height:70vh;object-fit:cover;border-radius:10px}
+.live .aim{position:absolute;left:12%;right:12%;top:50%;height:2px;background:var(--acc);box-shadow:0 0 8px var(--acc)}
+.live p{color:#fff;font-size:15px;margin:12px 0}
+.live button{height:60px;font-size:18px!important;padding:0 22px;border-radius:10px;border:0;font:700 16px Archivo,sans-serif;margin:4px}
+#q{height:64px;font-size:17px!important;font:16px Archivo,sans-serif;border:1.5px solid var(--line);border-radius:10px;padding:0 14px;background:var(--bg);color:var(--ink);width:100%}
+#q:focus,.scan:focus-within{outline:2px solid var(--acc);outline-offset:1px}
+.msg{font-size:15px;padding:10px 12px;border-radius:8px;background:var(--panel);margin-bottom:12px}
+.msg code{font:600 15px ui-monospace,monospace}
+.main{display:grid;gap:20px}
+@media(min-width:820px){.main{grid-template-columns:minmax(0,380px) minmax(0,1fr)}.tagcol{position:sticky;top:12px;align-self:start}}
+.tag{border:1.5px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--bg)}
+.chip{height:150px;position:relative;background:repeating-linear-gradient(45deg,var(--panel) 0 10px,var(--bg) 10px 20px)}
+.chip .hex{position:absolute;right:10px;bottom:8px;font:600 13px ui-monospace,monospace;background:var(--bg);color:var(--ink);padding:2px 6px;border-radius:4px}
+.tinfo{padding:12px 14px 14px}
+.bl{font-size:14px;color:var(--mute)}
+.code{font-weight:800;font-stretch:118%;font-size:40px;line-height:1;letter-spacing:-.02em;margin:6px 0 2px;overflow-wrap:anywhere}
+.pname{font-size:19px;font-weight:600;line-height:1.2}
+.stat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.stat button{height:68px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font:700 19px Archivo,sans-serif;cursor:pointer}
+.stat button.nudge{border-color:var(--own);color:var(--own);box-shadow:0 0 0 4px color-mix(in srgb,var(--own) 35%,transparent);animation:nudge 1.1s ease-in-out infinite}
+@keyframes nudge{50%{box-shadow:0 0 0 9px color-mix(in srgb,var(--own) 15%,transparent)}}
+@media(prefers-reduced-motion:reduce){.stat button.nudge{animation:none}}
+.stat button[aria-pressed=true]{color:#fff;border-color:transparent}
+.stat button[data-s=owned][aria-pressed=true]{background:var(--own)}
+.stat button[data-s=wanted][aria-pressed=true]{background:var(--want)}
+.stat button[data-s=used_up][aria-pressed=true]{background:var(--used)}
+.qty{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:15px;color:var(--mute)}
+.qty button{width:56px;height:56px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:700 20px Archivo,sans-serif;cursor:pointer}
+.qty output{font:700 20px Archivo,sans-serif;color:var(--ink);min-width:2ch;text-align:center}
+.link{margin-top:10px;font-size:14px;display:flex;gap:8px;align-items:center}
+.link input{width:20px;height:20px}
+.empty{padding:28px 16px;text-align:center;color:var(--mute);font-size:15px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tabs button{height:48px;padding:0 16px;border-radius:24px;font-size:16px!important;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:600 15px Archivo,sans-serif;cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tabs small{font-weight:400;opacity:.75}
+ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.list li{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.list li:hover{background:var(--panel)}
+.list .sw{width:36px;height:36px;border-radius:6px;border:1px solid var(--line)}
+.list .t1{font-weight:600;font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+.list .t2{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.pill{font-size:13px;font-weight:700;color:#fff;border-radius:12px;padding:2px 9px;white-space:nowrap}
+.pill.owned{background:var(--own)}.pill.wanted{background:var(--want)}.pill.used_up{background:var(--used)}
+.more{font-size:13px;color:var(--mute);padding:8px 4px}
+.backup{margin-top:24px;padding:14px;border:1.5px solid var(--line);border-radius:12px;font-size:15px}
+.backup p{margin:0 0 10px;color:var(--mute)}
+.backup button,.backup .imp{display:inline-flex;align-items:center;height:52px;padding:0 18px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:700 16px Archivo,sans-serif;cursor:pointer;margin:0 8px 8px 0}
+@media(max-width:480px){.scan span{display:none}}
+@media(max-width:420px){.code{font-size:34px}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Paint inventory</h1>
+    <div class="sync" id="sync">Loading catalogue…</div>
+  </header>
+  <form class="bar" id="f">
+    <button type="button" class="scan" id="scanbtn" title="Scan barcode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg><span>Scan</span></button>
+    <button type="button" class="scan id" id="idbtn" title="Identify from a photo of the label" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Label</span></button><input id="idcam" type="file" accept="image/*" capture="environment" hidden><input id="cam" type="file" accept="image/*" capture="environment" hidden>
+    <input id="q" type="search" placeholder="Search brand, code, name or type barcode" autocomplete="off" enterkeyhint="search">
+  </form>
+  <div class="msg" id="msg" hidden></div>
+  <div class="live" id="live" hidden><video id="vid" playsinline muted></video><div class="aim"></div><p>Point at the barcode</p><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Cancel</button></div></div>
+  <div class="main">
+    <div class="tagcol"><div class="tag" id="tag"></div></div>
+    <div>
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <ul class="list" id="list"></ul>
+      <div class="more" id="more"></div>
+      <div class="backup" id="backup" hidden>
+        <p>Your inventory is saved only in this browser on this device. Back it up now and then.</p>
+        <button type="button" id="exp">Export backup</button>
+        <label class="imp">Import backup<input type="file" id="imp" accept=".json,application/json" hidden></label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const ST = {owned:'Owned', wanted:'Want', used_up:'Used up'};
+let L = [], P = [], UPC = {}, HAY = [], KEYIDX = new Map();
+let inv = {};          // docId -> body
+let links = {};        // upc -> key
+let cur = null;        // paint index
+let nudge = false;     // highlight Owned after a scan
+let pendingUpc = null; // scanned barcode with no match
+let tab = 'results', results = [];
+let db = null, local = false;
+
+const key = i => { const p = P[i], l = L[p[0]]; return [l[0], l[1], p[1], p[2]].join('|'); };
+const docId = k => { let h1 = 0x811c9dc5, h2 = 0x01000193; for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822519); } return 'p' + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36); };
+const eff = i => inv[docId(key(i))] || (P[i][4] ? {status: 'owned', old: true} : null);
+const normUpc = s => String(s).replace(/\D/g, '').replace(/^0+/, '');
+const msg = html => { $('msg').innerHTML = html; $('msg').hidden = !html; };
+
+// ---------- storage: artifact db, else this browser only ----------
+const LS = 'paint-inv-v1';
+const lsLoad = () => { try { const o = JSON.parse(localStorage.getItem(LS) || '{}'); inv = o.inv || {}; links = o.links || {}; } catch (e) {} };
+const lsSave = () => { try { localStorage.setItem(LS, JSON.stringify({inv, links})); } catch (e) {} };
+const writing = new Map();
+async function put(path, body) {
+  if (!db) { lsSave(); return; }
+  const prev = writing.get(path) || Promise.resolve();
+  const p = prev.then(() => db.doc(path).set(body)).catch(e => { setSync('Save failed: ' + (e.code || e)); });
+  writing.set(path, p); return p;
+}
+function setSync(t) { $('sync').textContent = t; }
+// ---------- backup (standalone copy only: data lives in this browser) ----------
+function showBackup() { $('backup').hidden = !(local && !window.claude); }
+$('exp').addEventListener('click', () => {
+  const rows = Object.values(inv), stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + 'Z';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 1)], {type: 'application/json'}));
+  a.download = 'inventory_' + stamp + '.json'; document.body.append(a); a.click(); a.remove();
+});
+$('imp').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const rows = JSON.parse(await f.text()); let n = 0;
+    for (const d of Array.isArray(rows) ? rows : []) {
+      if (!d || !d.brand || !d.name || !ST[d.status]) continue;
+      const k = [d.brand, d.line, d.code || '', d.name].join('|'), id = docId(k);
+      if (!inv[id] || String(d.updated_at) > String(inv[id].updated_at)) { inv[id] = {...d, key: k}; n++; if (d.upc) links[d.upc] = k; }
+    }
+    lsSave(); syncLabel(); renderAll(); msg(n + ' entries imported.');
+  } catch (err) { msg('That file is not an inventory backup.'); }
+});
+function syncLabel() {
+  showBackup();
+  const n = counts();
+  setSync((local ? 'This phone only · ' : 'Synced · ') + Object.keys(ST).map(s => (n[s] || 0) + ' ' + ST[s].toLowerCase()).join(' · '));
+}
+
+async function startDb() {
+  const t = setTimeout(() => { if (!db) { local = true; lsLoad(); syncLabel(); renderAll(); } }, 10000);
+  const d = await window.claude?.use?.('db').catch(() => null);
+  if (!d) { clearTimeout(t); local = true; lsLoad(); syncLabel(); renderAll(); return; }
+  db = d;
+  db.collection('inventory').onSnapshot(s => { clearTimeout(t); inv = {}; s.docs.forEach(x => inv[x.id] = x.data()); syncLabel(); renderAll(); },
+    e => { setSync('Sync stopped (' + e.code + ')'); });
+  db.collection('upclinks').onSnapshot(s => { links = {}; s.docs.forEach(x => links[x.id] = x.data().key); }, () => {});
+}
+
+// ---------- catalogue ----------
+async function loadCat() {
+  const r = await fetch('paints.json');
+  const total = 1.8e6; let got = 0, chunks = [];
+  const rd = r.body.getReader();
+  for (;;) { const {done, value} = await rd.read(); if (done) break; chunks.push(value); got += value.length; setSync('Loading catalogue… ' + Math.min(99, Math.round(got / total * 100)) + '%'); }
+  const j = JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+  L = j.lines; P = j.paints; UPC = j.upc;
+  HAY = P.map(p => (L[p[0]][0] + ' ' + L[p[0]][1] + ' ' + p[1] + ' ' + p[2]).toLowerCase());
+  P.forEach((p, i) => { KEYIDX.set(key(i), i); if (p[4]) OLD.push(i); });
+  setSync(P.length.toLocaleString() + ' paints loaded');
+}
+
+function search(q) {
+  const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!toks.length) return [];
+  const out = [];
+  for (let i = 0; i < HAY.length && out.length < 200; i++) if (toks.every(t => HAY[i].includes(t))) out.push(i);
+  return out;
+}
+
+function lookupUpc(code) {
+  const u = normUpc(code);
+  if (!u) return null;
+  if (links[u] != null && KEYIDX.has(links[u])) return KEYIDX.get(links[u]);
+  for (const v of [u, u.slice(0, -1)]) if (UPC[v] != null) return UPC[v]; // tolerate missing/extra check digit
+  return null;
+}
+
+// ---------- barcode from photo ----------
+const hints = new Map();
+function zreader() {
+  const Z = ZXing;
+  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
+  const r = new Z.MultiFormatReader(); r.setHints(hints); return r;
+}
+async function decodeCanvas(c) { try { return zreader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c)))).getText(); } catch (e) { return null; } }
+async function decode(file) {
+  const img = await createImageBitmap(file);
+  const tries = [1600, 1000, 2400];
+  if ('BarcodeDetector' in window) {
+    try { const r = await new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128']}).detect(img); if (r[0]) return r[0].rawValue; } catch (e) {}
+  }
+  if (!window.ZXing) throw new Error('scanner library did not load');
+  const Z = ZXing;
+  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
+  const reader = zreader();
+  for (const max of tries) for (const rot of [0, 90]) {
+    const s = Math.min(1, max / Math.max(img.width, img.height));
+    const w = Math.round(img.width * s), h = Math.round(img.height * s);
+    const c = document.createElement('canvas'); c.width = rot ? h : w; c.height = rot ? w : h;
+    const g = c.getContext('2d');
+    if (rot) { g.translate(h, 0); g.rotate(Math.PI / 2); }
+    g.drawImage(img, 0, 0, w, h);
+    try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c)))).getText(); } catch (e) {}
+  }
+  return null;
+}
+
+// live camera when the host allows it, else the phone's camera via the file input
+let stream = null, loop = null;
+function camAllowed() {
+  if (!navigator.mediaDevices?.getUserMedia) return false;
+  const pp = document.permissionsPolicy || document.featurePolicy;
+  return pp?.allowsFeature ? pp.allowsFeature('camera') : true;
+}
+function stopLive() { clearTimeout(loop); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
+async function startLive() {
+  try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}); }
+  catch (e) { stream = null; return false; }
+  const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
+  const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128']}) : null;
+  const c = document.createElement('canvas');
+  const tick = async () => {
+    if (!stream) return;
+    let code = null;
+    try {
+      if (det) { const r = await det.detect(v); code = r[0]?.rawValue; }
+      else if (v.videoWidth && window.ZXing) {
+        c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+        code = await decodeCanvas(c);
+      }
+    } catch (e) {}
+    if (code) { stopLive(); gotCode(code); renderAll(); } else loop = setTimeout(tick, 250);
+  };
+  tick(); return true;
+}
+let liveFailed = false;
+$('scanbtn').addEventListener('click', async () => {
+  if (liveFailed || !camAllowed()) { $('cam').click(); return; }
+  if (!(await startLive())) { liveFailed = true; msg('Live camera is blocked on this page, so Scan takes a photo instead. Tap Scan again.'); }
+});
+$('stop').addEventListener('click', stopLive);
+$('snap').addEventListener('click', () => { stopLive(); $('cam').click(); });
+$('cam').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  msg('Reading barcode…');
+  let code = null;
+  try { code = await decode(f); } catch (err) { msg('Scanner error: ' + esc(err.message) + '. Type the number or search instead.'); return; }
+  if (!code) { msg('No barcode found. Try again closer, flat, in good light, or type the number.'); return; }
+  gotCode(code);
+});
+
+function gotCode(code) {
+  const i = lookupUpc(code);
+  if (i != null) { pendingUpc = null; msg(''); show(i, true); return; }
+  pendingUpc = normUpc(code);
+  msg('No paint for barcode <code>' + esc(code) + '</code>. Search for it below and tap it to link this barcode.');
+  $('q').value = ''; $('q').focus(); cur = null; renderTag();
+}
+
+// ---------- actions ----------
+function show(i, fromScan) { cur = i; nudge = !!fromScan && eff(i)?.status !== 'owned' || !!fromScan && !!eff(i)?.old; renderTag(); renderList(); if (innerWidth < 820) $('tag').scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
+
+async function setStatus(s) {
+  if (cur == null) return;
+  nudge = false;
+  if (!db && !local) { msg('Still connecting to your saved inventory… try again in a moment.'); return; }
+  const k = key(cur), id = docId(k), p = P[cur], l = L[p[0]], old = inv[id];
+  const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  if (old && old.status === s) { // tap again = clear
+    delete inv[id];
+    if (db) { await db.doc('inventory/' + id).delete().catch(() => {}); } else lsSave();
+  } else {
+    const body = {key: k, brand: l[0], line: l[1], code: p[1], name: p[2], status: s, qty: old?.qty ?? (s === 'owned' ? 1 : null), upc: old?.upc ?? null, updated_at: now};
+    if (pendingUpc && $('lnk')?.checked) body.upc = pendingUpc;
+    inv[id] = body; await put('inventory/' + id, body);
+  }
+  if (pendingUpc && $('lnk')?.checked) { links[pendingUpc] = k; await put('upclinks/' + pendingUpc, {key: k, at: now}); pendingUpc = null; msg(''); }
+  if (db) put('events/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), {key: k, status: inv[id]?.status ?? 'cleared', at: now});
+  syncLabel(); renderAll();
+}
+
+async function setQty(d) {
+  const id = docId(key(cur)), b = inv[id]; if (!b) return;
+  const q = Math.max(0, (b.qty || 0) + d);
+  inv[id] = {...b, qty: q, updated_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z')};
+  await put('inventory/' + id, inv[id]); renderTag();
+}
+
+// ---------- render ----------
+function renderTag() {
+  const t = $('tag');
+  if (cur == null) {
+    t.innerHTML = '<div class="chip"></div><div class="tinfo"><div class="empty">Scan a bottle, or search by brand, code or name.<br>Tap Owned, Want or Used up. Tap again to clear.</div></div>';
+    return;
+  }
+  const p = P[cur], l = L[p[0]], b = eff(cur);
+  const hex = p[3] ? '#' + p[3] : '';
+  t.innerHTML = '<div class="chip" style="' + (hex ? 'background:' + esc(hex) : '') + '">' + (hex ? '<span class="hex">' + esc(hex) + '</span>' : '<span class="hex">no colour yet</span>') + '</div>' +
+    '<div class="tinfo"><div class="bl">' + esc(l[0]) + ' · ' + esc(l[1]) + '</div>' +
+    '<div class="code">' + esc(p[1] || '—') + '</div><div class="pname">' + esc(p[2]) + '</div>' +
+    '<div class="stat">' + Object.keys(ST).map(s => '<button type="button" data-s="' + s + '" aria-pressed="' + (b?.status === s && !b?.old) + '"' + (nudge && s === 'owned' ? ' class="nudge"' : '') + '>' + ST[s] + '</button>').join('') + '</div>' +
+    (b?.old ? '<div class="qty">On your old Paint Inventory list. Tap Owned to confirm, or Used up.</div>' : b?.status === 'owned' ? '<div class="qty">Quantity <button type="button" data-q="-1" aria-label="Less">−</button><output>' + esc(b.qty ?? 0) + '</output><button type="button" data-q="1" aria-label="More">+</button></div>' : '') +
+    (pendingUpc ? '<label class="link"><input type="checkbox" id="lnk" checked> Link barcode <code>' + esc(pendingUpc) + '</code> to this paint</label>' : '') +
+    '</div>';
+}
+$('tag').addEventListener('click', e => {
+  const s = e.target.closest('[data-s]'); if (s) return setStatus(s.dataset.s);
+  const q = e.target.closest('[data-q]'); if (q) return setQty(+q.dataset.q);
+});
+
+let OLD = [];
+function counts() { const n = {}; for (const d of Object.values(inv)) n[d.status] = (n[d.status] || 0) + 1; for (const i of OLD) if (!inv[docId(key(i))]) n.owned = (n.owned || 0) + 1; return n; }
+function renderTabs() {
+  const n = counts();
+  const tabs = [['results', results.length ? 'Results' : 'Recent']].concat(Object.keys(ST).map(s => [s, ST[s], n[s] || 0]));
+  $('tabs').innerHTML = tabs.map(([k, label, c]) => '<button type="button" role="tab" data-t="' + k + '" aria-selected="' + (tab === k) + '">' + label + (c != null ? ' <small>' + c + '</small>' : '') + '</button>').join('');
+}
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; renderAll(); } });
+
+function rowsFor() {
+  if (tab === 'results') {
+    if (results.length) return results;
+    return Object.values(inv).sort((a, b) => b.updated_at < a.updated_at ? -1 : 1).slice(0, 50).map(d => KEYIDX.get(d.key) ?? d);
+  }
+  const extra = tab === 'owned' ? OLD.filter(i => !inv[docId(key(i))]).map(i => ({key: key(i), brand: L[P[i][0]][0], line: L[P[i][0]][1], code: P[i][1]})) : [];
+  return Object.values(inv).filter(d => d.status === tab).concat(extra).sort((a, b) => (a.brand + a.line + a.code).localeCompare(b.brand + b.line + b.code, undefined, {numeric: true})).map(d => KEYIDX.get(d.key) ?? d);
+}
+function renderList() {
+  const rows = rowsFor(), shown = tab === 'results' ? rows.slice(0, 100) : rows;
+  $('list').innerHTML = shown.map(r => {
+    if (typeof r !== 'number') return '<li><span class="sw"></span><div><div class="t1">' + esc(r.code + ' ' + r.name) + '</div><div class="t2">' + esc(r.brand + ' · ' + r.line) + ' · not in current catalogue</div></div><span class="pill ' + esc(r.status) + '">' + esc(ST[r.status] || r.status) + '</span></li>';
+    const p = P[r], l = L[p[0]], b = eff(r);
+    return '<li data-i="' + r + '"><span class="sw" style="' + (p[3] ? 'background:#' + esc(p[3]) : '') + '"></span><div><div class="t1">' + esc((p[1] ? p[1] + ' ' : '') + p[2]) + '</div><div class="t2">' + esc(l[0] + ' · ' + l[1]) + '</div></div>' + (b ? '<span class="pill ' + esc(b.status) + '">' + esc(ST[b.status]) + (b.qty > 1 ? ' ×' + esc(b.qty) : '') + '</span>' : '<span></span>') + '</li>';
+  }).join('') || '<li style="cursor:default"><span></span><div class="t2">' + (tab === 'results' && $('q').value ? 'No paints match.' : 'Nothing here yet.') + '</div><span></span></li>';
+  $('more').textContent = rows.length > 100 ? 'Showing 100 of ' + (rows.length >= 200 && tab === 'results' ? '200+' : rows.length) + '. Add words to narrow.' : '';
+}
+$('list').addEventListener('click', e => { const li = e.target.closest('[data-i]'); if (li) show(+li.dataset.i, !!pendingUpc); });
+function renderAll() { renderTabs(); renderTag(); renderList(); }
+
+let qt;
+$('q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { const v = $('q').value.trim(); results = search(v); tab = 'results'; renderAll(); }, 150); });
+$('f').addEventListener('submit', e => {
+  e.preventDefault(); const v = $('q').value.trim();
+  if (/^\d{8,14}$/.test(v)) { $('q').value = ''; results = []; gotCode(v); renderAll(); return; }
+  results = search(v); tab = 'results'; renderAll(); if (results.length === 1) show(results[0]);
+});
+
+// ---------- identify from a label photo (asks Claude, on Greg's own account) ----------
+let sample = null;
+async function shrink(file) {
+  const img = await createImageBitmap(file), s = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+}
+const brandList = () => [...new Set(L.map(l => l[0]))].join('; ');
+$('idbtn').addEventListener('click', () => $('idcam').click());
+$('idcam').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !sample) return;
+  $('idbtn').disabled = true; msg('Reading the label… (can take 10-30 s)');
+  try {
+    const blob = await shrink(f);
+    const j = await sample.json('This photo shows an art or hobby paint bottle, tube, jar or marker. Read the label text and identify the product. ' +
+      'Known brand names in my catalogue: ' + brandList() + '.\nReply with only JSON like {"brand":"Vallejo","line":"Model Color","code":"70.951","name":"White","text":"all label text you can read"}. Use "" for anything you cannot read. Use the catalogue spelling for brand when it matches.',
+      {images: [blob], modelTier: 'default'});
+    const b = String(j.brand || ''), code = String(j.code || ''), name = String(j.name || '');
+    const tries = [[b, code], [b, name], [code], [b, j.line || '', name], [name]].map(t => t.filter(Boolean).join(' ').trim()).filter(Boolean);
+    let hit = [];
+    for (const t of tries) { hit = search(t); if (hit.length) break; }
+    results = hit; tab = 'results'; $('q').value = tries[0] || '';
+    msg('Label read as: <b>' + esc([b, j.line, code, name].filter(Boolean).join(' · ') || 'nothing legible') + '</b>. ' + (hit.length === 1 ? '' : hit.length ? 'Tap the right one below.' : 'No match; edit the search.'));
+    renderAll(); if (hit.length === 1) show(hit[0], true);
+  } catch (err) {
+    msg(err?.code === 'not_granted' ? 'Label reading was not allowed.' : err?.code === 'rate_limited' ? 'Too many requests; wait a minute.' : 'Could not read the label (' + esc(err?.code || err?.message || err) + ').');
+  } finally { $('idbtn').disabled = false; }
+});
+async function startSample() {
+  sample = await window.claude?.use?.('sample').catch(() => null);
+  if (sample) $('idbtn').hidden = false;
+}
+
+// ---------- #upc-<digits> in the URL (barcode-scanner apps can open this page with the code) ----------
+function hashRoute() {
+  const m = location.hash.match(/^#upc-(\d{6,14})$/);
+  if (m && P.length) { gotCode(m[1]); renderAll(); try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+}
+addEventListener('hashchange', hashRoute);
+
+renderAll();
+startSample();
+loadCat().then(() => { renderAll(); hashRoute(); return startDb(); }).catch(e => setSync('Catalogue failed to load: ' + e.message));
+}
+</script>
+
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body></html>
