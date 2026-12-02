@@ -81,7 +81,8 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .list .t2{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
 .pill{font-size:13px;font-weight:700;color:#fff;border-radius:12px;padding:2px 9px;white-space:nowrap}
 .pill.owned{background:var(--own)}.pill.wanted{background:var(--want)}.pill.used_up{background:var(--used)}
-.more{font-size:13px;color:var(--mute);padding:8px 4px}
+.more{font-size:14px;color:var(--mute);padding:8px 4px;display:flex;align-items:center;gap:12px}
+.more button{height:52px;padding:0 22px;border-radius:10px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font:700 17px Archivo,sans-serif;cursor:pointer}
 .backup{margin-top:24px;padding:14px;border:1.5px solid var(--line);border-radius:12px;font-size:15px}
 .backup p{margin:0 0 10px;color:var(--mute)}
 .backup button,.backup .imp{display:inline-flex;align-items:center;height:52px;padding:0 18px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:700 16px Archivo,sans-serif;cursor:pointer;margin:0 8px 8px 0}
@@ -202,7 +203,7 @@ function search(q) {
   const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!toks.length) return [];
   const out = [];
-  for (let i = 0; i < HAY.length && out.length < 200; i++) if (toks.every(t => HAY[i].includes(t))) out.push(i);
+  for (let i = 0; i < HAY.length; i++) if (toks.every(t => HAY[i].includes(t))) out.push(i);
   return out;
 }
 
@@ -352,33 +353,37 @@ let OLD = [];
 function counts() { const n = {}; for (const d of Object.values(inv)) n[d.status] = (n[d.status] || 0) + 1; for (const i of OLD) if (!inv[docId(key(i))]) n.owned = (n.owned || 0) + 1; return n; }
 function renderTabs() {
   const n = counts();
-  const tabs = [['results', results.length ? 'Results' : 'Recent']].concat(Object.keys(ST).map(s => [s, ST[s], n[s] || 0]));
+  const tabs = [['results', results.length ? 'Results' : 'Recent']].concat(Object.keys(ST).map(s => [s, ST[s], n[s] || 0])).concat([['all', 'All paints', P.length.toLocaleString()]]);
   $('tabs').innerHTML = tabs.map(([k, label, c]) => '<button type="button" role="tab" data-t="' + k + '" aria-selected="' + (tab === k) + '">' + label + (c != null ? ' <small>' + c + '</small>' : '') + '</button>').join('');
 }
-$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; renderAll(); } });
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) { tab = b.dataset.t; limit = 100; renderAll(); } });
 
+let ALL = null;
 function rowsFor() {
+  if (tab === 'all') return ALL ||= P.map((_, i) => i);
   if (tab === 'results') {
     if (results.length) return results;
-    return Object.values(inv).sort((a, b) => b.updated_at < a.updated_at ? -1 : 1).slice(0, 50).map(d => KEYIDX.get(d.key) ?? d);
+    return Object.values(inv).sort((a, b) => b.updated_at < a.updated_at ? -1 : 1).map(d => KEYIDX.get(d.key) ?? d);
   }
   const extra = tab === 'owned' ? OLD.filter(i => !inv[docId(key(i))]).map(i => ({key: key(i), brand: L[P[i][0]][0], line: L[P[i][0]][1], code: P[i][1]})) : [];
   return Object.values(inv).filter(d => d.status === tab).concat(extra).sort((a, b) => (a.brand + a.line + a.code).localeCompare(b.brand + b.line + b.code, undefined, {numeric: true})).map(d => KEYIDX.get(d.key) ?? d);
 }
 function renderList() {
-  const rows = rowsFor(), shown = tab === 'results' ? rows.slice(0, 100) : rows;
+  const rows = rowsFor(), shown = rows.slice(0, limit);
   $('list').innerHTML = shown.map(r => {
     if (typeof r !== 'number') return '<li><span class="sw"></span><div><div class="t1">' + esc(r.code + ' ' + r.name) + '</div><div class="t2">' + esc(r.brand + ' · ' + r.line) + ' · not in current catalogue</div></div><span class="pill ' + esc(r.status) + '">' + esc(ST[r.status] || r.status) + '</span></li>';
     const p = P[r], l = L[p[0]], b = eff(r);
     return '<li data-i="' + r + '"><span class="sw" style="' + (p[3] ? 'background:#' + esc(p[3]) : '') + '"></span><div><div class="t1">' + esc((p[1] ? p[1] + ' ' : '') + p[2]) + '</div><div class="t2">' + esc(l[0] + ' · ' + l[1]) + '</div></div>' + (b ? '<span class="pill ' + esc(b.status) + '">' + esc(ST[b.status]) + (b.qty > 1 ? ' ×' + esc(b.qty) : '') + '</span>' : '<span></span>') + '</li>';
   }).join('') || '<li style="cursor:default"><span></span><div class="t2">' + (tab === 'results' && $('q').value ? 'No paints match.' : 'Nothing here yet.') + '</div><span></span></li>';
-  $('more').textContent = rows.length > 100 ? 'Showing 100 of ' + (rows.length >= 200 && tab === 'results' ? '200+' : rows.length) + '. Add words to narrow.' : '';
+  $('more').innerHTML = rows.length > limit ? 'Showing ' + limit + ' of ' + rows.length.toLocaleString() + ' <button type="button" id="showmore">Show more</button>' : '';
 }
 $('list').addEventListener('click', e => { const li = e.target.closest('[data-i]'); if (li) show(+li.dataset.i, !!pendingUpc); });
+let limit = 100;
+$('more').addEventListener('click', e => { if (e.target.id === 'showmore') { limit += 200; renderList(); } });
 function renderAll() { renderTabs(); renderTag(); renderList(); }
 
 let qt;
-$('q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { const v = $('q').value.trim(); results = search(v); tab = 'results'; renderAll(); }, 150); });
+$('q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { const v = $('q').value.trim(); results = search(v); tab = 'results'; limit = 100; renderAll(); }, 150); });
 $('f').addEventListener('submit', e => {
   e.preventDefault(); const v = $('q').value.trim();
   if (/^\d{8,14}$/.test(v)) { $('q').value = ''; results = []; gotCode(v); renderAll(); return; }
