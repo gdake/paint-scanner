@@ -165,16 +165,25 @@ const LS = 'paint-inv-v1';
 let tomb = {};  // id -> when it was cleared, so Drive sync doesn't bring it back
 const lsLoad = () => { try { const o = JSON.parse(localStorage.getItem(LS) || '{}'); inv = o.inv || {}; links = o.links || {}; tomb = o.tomb || {}; } catch (e) {} };
 const lsSave = () => { try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {} gSoon(); };
-// catalogue renamed a paint since it was tapped (e.g. Kaleido placeholder names): re-key by brand|line|code
+// catalogue renamed/re-coded a paint since it was tapped (Kaleido names, Guangna 1 -> 001, Languo MC-1 -> MC001):
+// match by brand|line|code, then by normalised code within the line, then within the brand (only when unique)
+const ALIAS = {'Languo|288 Markers|CB-102': 'Guangna|418 Markers (AW)|102'};  // Greg confirmed 2026-12-02
+const ncode = c => String(c).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(^|[A-Z])0+(?=\d)/g, '$1');
 function migrate() {
   if (!P.length) return 0;
   let by = null, n = 0;
+  const add = (m, k, i) => m.set(k, m.has(k) ? -1 : i);
   for (const [id, d] of Object.entries(inv)) {
     if (d.custom || !d.code || KEYIDX.has(d.key)) continue;
-    if (!by) { by = new Map(); P.forEach((p, i) => { const c = L[p[0]][0] + '|' + L[p[0]][1] + '|' + p[1]; by.set(c, by.has(c) ? -1 : i); }); }
-    const i = by.get(d.brand + '|' + d.line + '|' + d.code); if (i == null || i < 0) continue;
-    const k = key(i), nid = docId(k);
-    if (!inv[nid] || String(inv[nid].updated_at) < String(d.updated_at)) inv[nid] = {...d, key: k, name: P[i][2]};
+    if (!by) { by = new Map(); P.forEach((p, i) => { const l = L[p[0]]; add(by, l[0] + '|' + l[1] + '|' + p[1], i); add(by, 'n|' + l[0] + '|' + l[1] + '|' + ncode(p[1]), i); add(by, 'b|' + l[0] + '|' + ncode(p[1]), i); }); }
+    const al = (ALIAS[d.brand + '|' + d.line + '|' + d.code] || '').split('|');
+    const [br, ln, cd] = al.length === 3 ? al : [d.brand, d.line, d.code];
+    let i = by.get(br + '|' + ln + '|' + cd);
+    if (i == null || i < 0) i = by.get('n|' + br + '|' + ln + '|' + ncode(cd));
+    if (i == null || i < 0) i = by.get('b|' + br + '|' + ncode(cd));
+    if (i == null || i < 0) continue;
+    const k = key(i), nid = docId(k), l = L[P[i][0]];
+    if (!inv[nid] || String(inv[nid].updated_at) < String(d.updated_at)) inv[nid] = {...d, key: k, brand: l[0], line: l[1], code: P[i][1], name: P[i][2]};
     delete inv[id]; tomb[id] = d.updated_at; n++;
   }
   if (n) try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {}
