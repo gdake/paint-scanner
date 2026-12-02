@@ -37,12 +37,23 @@ h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;margin:4px 0;font-stret
 .scan[disabled]{opacity:.5}
 .live{position:fixed;inset:0;z-index:10;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px)}
 .live[hidden]{display:none}
-.live video{width:100%;max-width:640px;max-height:70vh;object-fit:cover;border-radius:10px}
+.live .vwrap{position:relative;width:100%;max-width:640px}
+.live video{display:block;width:100%;max-width:640px;max-height:70vh;object-fit:cover;border-radius:10px}
 .live .aim{position:absolute;left:12%;right:12%;top:50%;height:2px;background:var(--acc);box-shadow:0 0 8px var(--acc)}
 .live p{color:#fff;font-size:15px;margin:12px 0}
+.live .batch{color:#fff;font-size:17px;display:flex;align-items:center;gap:10px;margin:4px 0 8px}
+.live .batch input{width:26px;height:26px}
+.live .toast{background:#fff;color:#111;border-radius:12px;padding:10px 14px;font-size:16px;max-width:640px;width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.live .toast.miss{background:#ffd9d9}
+.live .toast button{height:44px;margin:0;padding:0 14px;font-size:16px!important}
 .live button{height:60px;font-size:18px!important;padding:0 22px;border-radius:10px;border:0;font:700 16px Archivo,sans-serif;margin:4px}
 #q{height:64px;font-size:17px!important;font:16px Archivo,sans-serif;border:1.5px solid var(--line);border-radius:10px;padding:0 14px;background:var(--bg);color:var(--ink);width:100%}
 #q:focus,.scan:focus-within{outline:2px solid var(--acc);outline-offset:1px}
+.brandf{display:flex;align-items:center;gap:8px;margin:-4px 0 12px}
+.brandf label{font-size:15px;color:var(--mute)}
+.brandf input{flex:1;height:48px;font:16px Archivo,sans-serif;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.brandf input.on{border-color:var(--acc);font-weight:700}
+.brandf button{width:48px;height:48px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font-size:18px;cursor:pointer}
 .msg{font-size:15px;padding:10px 12px;border-radius:8px;background:var(--panel);margin-bottom:12px}
 .msg code{font:600 15px ui-monospace,monospace}
 .main{display:grid;gap:20px}
@@ -103,8 +114,9 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
     <button type="button" class="scan id" id="idbtn" title="Identify from a photo of the label" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Label</span></button><input id="idcam" type="file" accept="image/*" capture="environment" hidden><input id="cam" type="file" accept="image/*" capture="environment" hidden>
     <input id="q" type="search" placeholder="Search brand, code, name or type barcode" autocomplete="off" enterkeyhint="search">
   </form>
+  <div class="brandf"><label for="brandf">Brand</label><input id="brandf" list="brandsAll" placeholder="All brands" autocomplete="off"><button type="button" id="brandx" aria-label="Clear brand" hidden>✕</button><datalist id="brandsAll"></datalist></div>
   <div class="msg" id="msg" hidden></div>
-  <div class="live" id="live" hidden><video id="vid" playsinline muted></video><div class="aim"></div><p id="livetip">Point at the barcode</p><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Cancel</button></div></div>
+  <div class="live" id="live" hidden><div class="vwrap"><video id="vid" playsinline muted></video><div class="aim"></div></div><p id="livetip">Point at the barcode</p><label class="batch"><input type="checkbox" id="batch"> Add mode: every scan goes straight to Owned</label><div class="toast" id="toast" hidden></div><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Done</button></div></div>
   <div class="main">
     <div class="tagcol"><div class="tag" id="tag"></div></div>
     <div>
@@ -199,14 +211,27 @@ async function loadCat() {
   L = j.lines; P = j.paints; UPC = j.upc;
   HAY = P.map(p => (L[p[0]][0] + ' ' + L[p[0]][1] + ' ' + p[1] + ' ' + p[2]).toLowerCase());
   P.forEach((p, i) => { KEYIDX.set(key(i), i); if (p[4]) OLD.push(i); });
+  $('brandsAll').innerHTML = [...new Set(L.map(l => l[0]))].sort().map(b => '<option value="' + esc(b) + '">').join('');
+  setBrand(brandF);
   setSync(P.length.toLocaleString() + ' paints loaded');
 }
 
+// sticky brand filter (kept between scans for batch work)
+let brandF = '';
+try { brandF = localStorage.getItem('paint-brand') || ''; } catch (e) {}
+function setBrand(b) {
+  brandF = L.some(l => l[0] === b) ? b : '';
+  $('brandf').value = brandF; $('brandf').classList.toggle('on', !!brandF); $('brandx').hidden = !brandF;
+  try { localStorage.setItem('paint-brand', brandF); } catch (e) {}
+  const v = $('q').value.trim(); if (v) { results = search(v); tab = 'results'; limit = 100; renderAll(); }
+}
+$('brandf').addEventListener('change', () => setBrand($('brandf').value.trim()));
+$('brandx').addEventListener('click', () => setBrand(''));
 function search(q) {
   const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!toks.length) return [];
+  if (!toks.length && !brandF) return [];
   const out = [];
-  for (let i = 0; i < HAY.length; i++) if (toks.every(t => HAY[i].includes(t))) out.push(i);
+  for (let i = 0; i < HAY.length; i++) if ((!brandF || L[P[i][0]][0] === brandF) && toks.every(t => HAY[i].includes(t))) out.push(i);
   return out;
 }
 
@@ -274,7 +299,8 @@ async function startLive() {
         code = await decodeCanvas(c);
       }
     } catch (e) {}
-    if (code) { stopLive(); gotCode(code); renderAll(); } else loop = setTimeout(tick, 250);
+    if (code && $('batch').checked) { batchHit(code); loop = setTimeout(tick, 250); }
+    else if (code) { stopLive(); gotCode(code); renderAll(); } else loop = setTimeout(tick, 250);
   };
   tick(); return true;
 }
@@ -283,7 +309,48 @@ $('scanbtn').addEventListener('click', async () => {
   if (liveFailed || !camAllowed()) { $('cam').click(); return; }
   if (!(await startLive())) { liveFailed = true; msg('Live camera is blocked on this page, so Scan takes a photo instead. Tap Scan again.'); }
 });
-$('stop').addEventListener('click', stopLive);
+// ---------- add mode: continuous scanning straight into Owned ----------
+let batchSeen = new Map(), batchMisses = [], batchAdded = [], lastUndo = null;
+try { $('batch').checked = localStorage.getItem('paint-batch') === '1'; } catch (e) {}
+$('batch').addEventListener('change', () => { try { localStorage.setItem('paint-batch', $('batch').checked ? '1' : '0'); } catch (e) {} });
+function toast(html, miss) { const t = $('toast'); t.innerHTML = html; t.className = 'toast' + (miss ? ' miss' : ''); t.hidden = false; }
+function beep(ok) { try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 1500 : 400; g.gain.value = .15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? .1 : .3)); } catch (e) {} navigator.vibrate?.(ok ? 60 : [80, 60, 80]); }
+async function batchHit(code) {
+  const u = normUpc(code) || String(code), now = Date.now();
+  if (batchSeen.has(u) && now - batchSeen.get(u) < 4000) return;  // same bottle still in view
+  batchSeen.set(u, now);
+  const i = /^\d{6,14}$/.test(String(code).trim()) ? lookupUpc(code) : null;
+  if (i == null) { if (!batchMisses.includes(code)) batchMisses.push(code); beep(false); toast('Not found: <code>' + esc(code) + '</code>. Saved to sort out after.', true); return; }
+  if (!db && !local) { toast('Still connecting… scan again in a moment.', true); return; }
+  const k = key(i), id = docId(k), p = P[i], l = L[p[0]], old = inv[id], ts = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const label = esc([l[0], p[1], p[2]].filter(Boolean).join(' '));
+  if (old?.status === 'owned' && batchAdded.includes(id)) { beep(true); toast('Already added: ' + label); return; }
+  const prev = old ? {...old} : null;
+  inv[id] = {key: k, brand: l[0], line: l[1], code: p[1], name: p[2], status: 'owned', qty: old?.status === 'owned' ? (old.qty || 1) : 1, upc: old?.upc ?? null, updated_at: ts};
+  await put('inventory/' + id, inv[id]); batchAdded.push(id); lastUndo = {id, prev, u};
+  beep(true); toast('<span>Owned: <b>' + label + '</b>' + (old?.status === 'owned' ? ' (already owned)' : '') + '</span><button type="button" id="undo">Undo</button>');
+  syncLabel();
+}
+$('toast').addEventListener('click', async e => {
+  if (e.target.id !== 'undo' || !lastUndo) return;
+  const {id, prev, u} = lastUndo; lastUndo = null; batchSeen.set(u, Date.now() + 30000);  // don't re-add it while still in view batchAdded = batchAdded.filter(x => x !== id);
+  if (prev) { inv[id] = prev; await put('inventory/' + id, prev); } else { delete inv[id]; if (db) await db.doc('inventory/' + id).delete().catch(() => {}); else lsSave(); }
+  toast('Undone.'); syncLabel();
+});
+$('stop').addEventListener('click', () => {
+  stopLive(); $('toast').hidden = true;
+  if (batchAdded.length || batchMisses.length) {
+    msg(batchAdded.length + ' added to Owned.' + (batchMisses.length ? ' Not found (search each and tap the paint to link it): ' + batchMisses.map(c => '<button type="button" class="addnew" data-miss="' + esc(c) + '">' + esc(c) + '</button>').join(' ') : ''));
+    tab = 'owned'; renderAll();
+  }
+  batchSeen = new Map(); batchAdded = []; batchMisses = [];
+});
+$('msg').addEventListener('click', e => {
+  const b = e.target.closest('[data-miss]'); if (!b) return;
+  const rest = [...$('msg').querySelectorAll('[data-miss]')].map(x => x.dataset.miss).filter(c => c !== b.dataset.miss);
+  gotCode(b.dataset.miss);
+  if (rest.length) $('msg').insertAdjacentHTML('beforeend', '<br>Still to sort: ' + rest.map(c => '<button type="button" class="addnew" data-miss="' + esc(c) + '">' + esc(c) + '</button>').join(' '));
+});
 $('snap').addEventListener('click', () => { stopLive(); $('cam').click(); });
 $('cam').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -442,26 +509,30 @@ async function shrink(file) {
 const brandList = () => [...new Set(L.map(l => l[0]))].join('; ');
 const APP_URL = 'https://gdake.github.io/paint-scanner/';
 const PRIVATE_URL = 'https://claude.ai/artifact/JgTCmpxLHnG1oLsebNdmaD';
-$('idbtn').addEventListener('click', () => {
-  $('idcam').click();
-});
+let shots = {blobs: [], texts: []}, addShot = false;   // several photos of one label (round bottles)
+$('idbtn').addEventListener('click', () => { addShot = false; $('idcam').click(); });
+$('msg').addEventListener('click', e => { if (e.target.id === 'moreshot') { addShot = true; $('idcam').click(); } });
+const moreBtn = () => ' <button type="button" class="addnew" id="moreshot">Add another photo of this label</button>';
 $('idcam').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!addShot) shots = {blobs: [], texts: []};
+  addShot = false;
   if (!sample) return ocrIdentify(f);
   $('idbtn').disabled = true; msg('Reading the label… (can take 10-30 s)');
   try {
-    const blob = await shrink(f);
-    const j = await sample.json('This photo shows an art or hobby paint bottle, tube, jar or marker. Read the label text and identify the product. ' +
+    shots.blobs.push(await shrink(f));
+    const j = await sample.json((shots.blobs.length > 1 ? 'These ' + shots.blobs.length + ' photos show different sides of ONE' : 'This photo shows an art or hobby paint') + ' bottle, tube, jar or marker. Read the label text and identify the product. ' +
+      (brandF ? 'The brand is ' + brandF + '. ' : '') +
       'Known brand names in my catalogue: ' + brandList() + '.\nReply with only JSON like {"brand":"Vallejo","line":"Model Color","code":"70.951","name":"White","text":"all label text you can read"}. Use "" for anything you cannot read. Use the catalogue spelling for brand when it matches.',
-      {images: [blob], modelTier: 'default'});
-    const b = String(j.brand || ''), code = String(j.code || ''), name = String(j.name || '');
+      {images: shots.blobs, modelTier: 'default'});
+    const b = brandF || String(j.brand || ''), code = String(j.code || ''), name = String(j.name || '');
     const tries = [[b, code], [b, name], [code], [b, j.line || '', name], [name]].map(t => t.filter(Boolean).join(' ').trim()).filter(Boolean);
     let hit = [];
     for (const t of tries) { hit = search(t); if (hit.length) break; }
     results = hit; tab = 'results'; $('q').value = tries[0] || '';
     const back = APP_URL + '#q=' + encodeURIComponent(tries[0] || '');
     msg('Label read as: <b>' + esc([b, j.line, code, name].filter(Boolean).join(' · ') || 'nothing legible') + '</b>. ' + (hit.length === 1 ? '' : hit.length ? 'Tap the right one below.' : 'No match; edit the search.') +
-      ' <a class="addnew" href="' + esc(back) + '">Open this in the Paint Inventory app</a>');
+      ' <a class="addnew" href="' + esc(back) + '">Open this in the Paint Inventory app</a>' + (hit.length === 1 ? '' : moreBtn()));
     renderAll(); if (hit.length === 1) show(hit[0], true);
   } catch (err) {
     msg(err?.code === 'not_granted' ? 'Label reading was not allowed.' : err?.code === 'rate_limited' ? 'Too many requests; wait a minute.' : 'Could not read the label (' + esc(err?.code || err?.message || err) + ').');
@@ -481,7 +552,7 @@ function rankByText(text) {
   const t = ' ' + text.toLowerCase().replace(/[^a-z0-9.\- ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
   const words = new Set(t.trim().split(' ').filter(w => w.length > 2));
   const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({length: b.length + 1}, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } } return d[b.length]; };
-  const brands = new Set(L.filter(l => { const bn = l[0].toLowerCase(); return t.includes(bn) || (bn.length >= 5 && !bn.includes(' ') && [...words].some(w => lev(w, bn) <= (bn.length >= 7 ? 2 : 1))); }).map(l => l[0]));
+  const brands = brandF ? new Set([brandF]) : new Set(L.filter(l => { const bn = l[0].toLowerCase(); return t.includes(bn) || (bn.length >= 5 && !bn.includes(' ') && [...words].some(w => lev(w, bn) <= (bn.length >= 7 ? 2 : 1))); }).map(l => l[0]));
   const digitRuns = new Set((t.replace(/(?<=[a-z]*\d[a-z0-9]*)o|o(?=\d)/g, '0').match(/\d{2,}/g) || []));
   const scored = [];
   P.forEach((p, i) => {
@@ -507,13 +578,15 @@ async function ocrIdentify(f) {
     const T = await loadTess();
     const img = await shrink(f);
     const {data} = await T.recognize(img, 'eng');
-    const text = (data.text || '').trim();
+    shots.texts.push((data.text || '').trim());
+    const text = shots.texts.join(' ');
     const r = rankByText(text);
     results = r.hits; tab = 'results'; limit = 100;
     const sure = r.top >= 7;
-    msg('Read: <b>' + esc(text.replace(/\s+/g, ' ').slice(0, 140) || 'nothing legible') + '</b>. ' +
+    if (!brandF && r.brands.length === 1) setBrand(r.brands[0]);
+    msg((shots.texts.length > 1 ? shots.texts.length + ' photos read: <b>' : 'Read: <b>') + esc(text.replace(/\s+/g, ' ').slice(0, 140) || 'nothing legible') + '</b>. ' +
       (r.hits.length ? (sure ? 'Best matches below; tap the right one.' : 'Not sure about these matches. ') : 'No match. ') +
-      (sure ? '' : photoTips + ' Try again, or let Claude read it (take the photo again there):' + claudeLink() + (r.hits.length ? '' : ' <button type="button" class="addnew" id="addnew">Add it as a new paint</button>')));
+      (sure ? '' : photoTips + moreBtn() + ' Or let Claude read it (take the photos again there):' + claudeLink() + (r.hits.length ? '' : ' <button type="button" class="addnew" id="addnew">Add it as a new paint</button>')));
     renderAll(); if (r.hits.length === 1) show(r.hits[0], true);
   } catch (err) { msg('Could not read the label (' + esc(err?.message || err) + '). ' + photoTips + claudeLink()); }
   finally { $('idbtn').disabled = false; }
