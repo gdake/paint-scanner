@@ -127,6 +127,8 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
         <p>Your inventory is saved only in this browser on this device. Back it up now and then.</p>
         <button type="button" id="exp">Export backup</button>
         <label class="imp">Import backup<input type="file" id="imp" accept=".json,application/json" hidden></label>
+        <div id="gbox" hidden><p id="gstat">Use the same inventory on your phone and computer: sign in with Google. It is kept in a hidden app folder in your own Google Drive.</p>
+          <button type="button" id="gsync">Sync with Google Drive</button><button type="button" id="goff" hidden>Stop syncing</button></div>
       </div>
       <div class="backup" id="unkbox" hidden>
         <p id="unktxt"></p>
@@ -159,8 +161,10 @@ const msg = html => { $('msg').innerHTML = html; $('msg').hidden = !html; };
 
 // ---------- storage: artifact db, else this browser only ----------
 const LS = 'paint-inv-v1';
-const lsLoad = () => { try { const o = JSON.parse(localStorage.getItem(LS) || '{}'); inv = o.inv || {}; links = o.links || {}; } catch (e) {} };
-const lsSave = () => { try { localStorage.setItem(LS, JSON.stringify({inv, links})); } catch (e) {} };
+let tomb = {};  // id -> when it was cleared, so Drive sync doesn't bring it back
+const lsLoad = () => { try { const o = JSON.parse(localStorage.getItem(LS) || '{}'); inv = o.inv || {}; links = o.links || {}; tomb = o.tomb || {}; } catch (e) {} };
+const lsSave = () => { try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {} gSoon(); };
+const forget = id => { tomb[id] = new Date().toISOString().replace(/\.\d+Z$/, 'Z'); };
 const writing = new Map();
 async function put(path, body) {
   if (!db) { lsSave(); return; }
@@ -170,7 +174,7 @@ async function put(path, body) {
 }
 function setSync(t) { $('sync').textContent = t; }
 // ---------- backup (standalone copy only: data lives in this browser) ----------
-function showBackup() { $('backup').hidden = !(local && !window.claude); }
+function showBackup() { $('backup').hidden = !(local && !window.claude); showG(); }
 $('exp').addEventListener('click', () => {
   const rows = Object.values(inv), stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + 'Z';
   const a = document.createElement('a');
@@ -189,6 +193,88 @@ $('imp').addEventListener('change', async e => {
     lsSave(); syncLabel(); renderAll(); msg(n + ' entries imported.');
   } catch (err) { msg('That file is not an inventory backup.'); }
 });
+// ---------- optional sync through the user's own Google Drive (hidden appDataFolder) ----------
+const GCLIENT = '1088111916765-q0dv86ien2fo5b1r30otaeq1ab6gdkae.apps.googleusercontent.com';  // OAuth web client id; empty = feature hidden
+const GFILE = 'paint-inventory.json', GAPI = 'https://www.googleapis.com/';
+let gTok = null, gExp = 0, gFileId = null, gTimer = null, gBusy = null, gClient = null;
+let gOn = false; try { gOn = localStorage.getItem('paint-gsync') === '1'; } catch (e) {}
+const gStat = t => { $('gstat').textContent = t; };
+function showG() {
+  $('gbox').hidden = !GCLIENT; if (GCLIENT) gLoad().catch(() => {}); $('gsync').textContent = gOn ? 'Sync now' : 'Sync with Google Drive'; $('goff').hidden = !gOn;
+}
+function gLoad() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.onload = ok; sc.onerror = () => bad(new Error('Could not reach Google')); document.head.append(sc); });
+}
+// must be called from a tap: Google shows its sign-in popup (closes by itself after the first time)
+async function gToken() {
+  if (gTok && Date.now() < gExp) return gTok;
+  await gLoad();
+  return new Promise((ok, bad) => {
+    gClient = google.accounts.oauth2.initTokenClient({client_id: GCLIENT, scope: 'https://www.googleapis.com/auth/drive.appdata',
+      callback: r => { if (r.error) return bad(new Error(r.error)); gTok = r.access_token; gExp = Date.now() + (r.expires_in - 60) * 1000; ok(gTok); },
+      error_callback: e => bad(new Error(e.type === 'popup_closed' ? 'Sign-in closed' : e.type || 'Sign-in failed'))});
+    gClient.requestAccessToken({prompt: gOn ? '' : 'consent'});
+  });
+}
+async function gFetch(url, opt = {}) {
+  const r = await fetch(GAPI + url, {...opt, headers: {Authorization: 'Bearer ' + gTok, ...(opt.headers || {})}});
+  if (r.status === 401) { gTok = null; throw new Error('Google sign-in expired. Tap Sync now.'); }
+  if (!r.ok) throw new Error('Google Drive error ' + r.status);
+  return r;
+}
+// merge rule: newest change per paint wins (an entry's updated_at vs when it was cleared)
+function gMerge(o) {
+  let changed = 0;
+  for (const [id, t] of Object.entries(o.tomb || {})) if (!tomb[id] || t > tomb[id]) tomb[id] = t;
+  for (const [id, d] of Object.entries(o.inv || {})) if ((!inv[id] || String(d.updated_at) > String(inv[id].updated_at)) && !(tomb[id] >= String(d.updated_at))) { inv[id] = d; changed++; }
+  for (const [id, t] of Object.entries(tomb)) if (inv[id] && String(inv[id].updated_at) < t) { delete inv[id]; changed++; }
+  links = {...(o.links || {}), ...links};
+  return changed;
+}
+async function gSync() {
+  if (!gTok || Date.now() >= gExp) throw new Error('Tap Sync now to sign in again.');
+  if (!gFileId) {
+    const q = encodeURIComponent("name='" + GFILE + "'");
+    const j = await (await gFetch('drive/v3/files?spaces=appDataFolder&fields=files(id)&q=' + q)).json();
+    gFileId = j.files?.[0]?.id || null;
+  }
+  let n = 0;
+  if (gFileId) n = gMerge(await (await gFetch('drive/v3/files/' + gFileId + '?alt=media')).json());
+  const body = JSON.stringify({v: 1, inv, links, tomb, saved_at: new Date().toISOString()});
+  if (gFileId) await gFetch('upload/drive/v3/files/' + gFileId + '?uploadType=media', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body});
+  else {
+    const fd = new FormData();
+    fd.append('metadata', new Blob([JSON.stringify({name: GFILE, parents: ['appDataFolder']})], {type: 'application/json'}));
+    fd.append('file', new Blob([body], {type: 'application/json'}));
+    gFileId = (await (await gFetch('upload/drive/v3/files?uploadType=multipart&fields=id', {method: 'POST', body: fd})).json()).id;
+  }
+  try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {}
+  if (n) { syncLabel(); renderAll(); }
+  gStat('Synced with Google Drive ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + (n ? ' · ' + n + ' changes from your other devices' : '') + '.');
+}
+function gRun() { gBusy = (gBusy || Promise.resolve()).then(gSync).catch(e => gStat(e.message)); return gBusy; }
+function gSoon() { if (!gOn || !gTok) return; clearTimeout(gTimer); gTimer = setTimeout(gRun, 3000); }
+$('gsync').addEventListener('click', async () => {
+  try { gStat('Signing in to Google…'); await gToken(); gOn = true; try { localStorage.setItem('paint-gsync', '1'); } catch (e) {} showG(); gStat('Syncing…'); await gRun(); }
+  catch (e) { gStat(e.message); }
+});
+$('goff').addEventListener('click', () => {
+  gOn = false; try { localStorage.removeItem('paint-gsync'); } catch (e) {}
+  if (gTok) google.accounts.oauth2.revoke(gTok, () => {}); gTok = null; gFileId = null; showG();
+  gStat('Sync stopped. Your inventory stays on this device; the Drive copy stays in your Drive.');
+});
+// a sign-in popup needs a tap, so the first tap after opening the app picks up changes from other devices
+function gArm() {
+  if (!GCLIENT || !gOn) return;
+  document.addEventListener('pointerup', async function once() {
+    document.removeEventListener('pointerup', once, true);
+    if (gTok && Date.now() < gExp) return gRun();
+    try { await gToken(); gRun(); } catch (e) { gStat(e.message); }
+  }, true);
+  gStat('Tap anywhere to sync with Google Drive.');
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && gOn && local) { if (gTok && Date.now() < gExp) gRun(); else gArm(); } });
 // ---------- barcodes the catalogue doesn't know: collect, then report as a GitHub issue ----------
 const REPORT_REPO = 'https://github.com/gdake/paint-scanner/issues/new';
 let unk = [];
@@ -219,7 +305,7 @@ function syncLabel() {
 async function startDb() {
   const t = setTimeout(() => { if (!db) { local = true; lsLoad(); syncLabel(); renderAll(); } }, 10000);
   const d = await window.claude?.use?.('db').catch(() => null);
-  if (!d) { clearTimeout(t); local = true; lsLoad(); syncLabel(); renderAll(); return; }
+  if (!d) { clearTimeout(t); local = true; lsLoad(); syncLabel(); renderAll(); if (!window.claude) gArm(); return; }
   db = d;
   db.collection('inventory').onSnapshot(s => { clearTimeout(t); inv = {}; s.docs.forEach(x => inv[x.id] = x.data()); syncLabel(); renderAll(); },
     e => { setSync('Sync stopped (' + e.code + ')'); });
@@ -378,7 +464,7 @@ $('toast').addEventListener('click', async e => {
   if (a) { askOpen = false; batchSeen.set(a.dataset.u || '', Date.now()); if (a.dataset.ask === 'add') { const i = +a.dataset.i, d = inv[docId(key(i))]; await addOwned(i, a.dataset.u, d?.status === 'owned' ? (d.qty || 1) : 1); } else toast('Skipped.'); return; }
   if (e.target.id !== 'undo' || !lastUndo) return;
   const {id, prev, u} = lastUndo; lastUndo = null; batchSeen.set(u, Date.now() + 30000);  // don't re-add it while still in view batchAdded = batchAdded.filter(x => x !== id);
-  if (prev) { inv[id] = prev; await put('inventory/' + id, prev); } else { delete inv[id]; if (db) await db.doc('inventory/' + id).delete().catch(() => {}); else lsSave(); }
+  if (prev) { inv[id] = prev; await put('inventory/' + id, prev); } else { delete inv[id]; if (db) await db.doc('inventory/' + id).delete().catch(() => {}); else { forget(id); lsSave(); } }
   toast('Undone.'); syncLabel();
 });
 $('stop').addEventListener('click', () => {
@@ -438,7 +524,7 @@ async function setStatus(s) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   if (old && old.status === s) { // tap again = clear
     delete inv[id];
-    if (db) { await db.doc('inventory/' + id).delete().catch(() => {}); } else lsSave();
+    if (db) { await db.doc('inventory/' + id).delete().catch(() => {}); } else { forget(id); lsSave(); }
   } else {
     const body = {key: k, brand: l[0], line: l[1], code: p[1], name: p[2], status: s, qty: old?.qty ?? (s === 'owned' ? 1 : null), upc: old?.upc ?? null, updated_at: now};
     if (pendingUpc && $('lnk')?.checked) body.upc = pendingUpc;
