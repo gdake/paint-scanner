@@ -165,6 +165,21 @@ const LS = 'paint-inv-v1';
 let tomb = {};  // id -> when it was cleared, so Drive sync doesn't bring it back
 const lsLoad = () => { try { const o = JSON.parse(localStorage.getItem(LS) || '{}'); inv = o.inv || {}; links = o.links || {}; tomb = o.tomb || {}; } catch (e) {} };
 const lsSave = () => { try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {} gSoon(); };
+// catalogue renamed a paint since it was tapped (e.g. Kaleido placeholder names): re-key by brand|line|code
+function migrate() {
+  if (!P.length) return 0;
+  let by = null, n = 0;
+  for (const [id, d] of Object.entries(inv)) {
+    if (d.custom || !d.code || KEYIDX.has(d.key)) continue;
+    if (!by) { by = new Map(); P.forEach((p, i) => { const c = L[p[0]][0] + '|' + L[p[0]][1] + '|' + p[1]; by.set(c, by.has(c) ? -1 : i); }); }
+    const i = by.get(d.brand + '|' + d.line + '|' + d.code); if (i == null || i < 0) continue;
+    const k = key(i), nid = docId(k);
+    if (!inv[nid] || String(inv[nid].updated_at) < String(d.updated_at)) inv[nid] = {...d, key: k, name: P[i][2]};
+    delete inv[id]; tomb[id] = d.updated_at; n++;
+  }
+  if (n) try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {}
+  return n;
+}
 const forget = id => { tomb[id] = new Date().toISOString().replace(/\.\d+Z$/, 'Z'); };
 const writing = new Map();
 async function put(path, body) {
@@ -191,7 +206,7 @@ $('imp').addEventListener('change', async e => {
       const k = [d.brand, d.line, d.code || '', d.name].join('|'), id = docId(k);
       if (!inv[id] || String(d.updated_at) > String(inv[id].updated_at)) { inv[id] = {...d, key: k}; n++; if (d.upc) links[d.upc] = k; }
     }
-    lsSave(); syncLabel(); renderAll(); msg(n + ' entries imported.');
+    migrate(); lsSave(); syncLabel(); renderAll(); msg(n + ' entries imported.');
   } catch (err) { msg('That file is not an inventory backup.'); }
 });
 // ---------- optional sync through the user's own Google Drive (hidden appDataFolder) ----------
@@ -234,7 +249,7 @@ function gMerge(o) {
   for (const [id, d] of Object.entries(o.inv || {})) if ((!inv[id] || String(d.updated_at) > String(inv[id].updated_at)) && !(tomb[id] >= String(d.updated_at))) { inv[id] = d; changed++; }
   for (const [id, t] of Object.entries(tomb)) if (inv[id] && String(inv[id].updated_at) < t) { delete inv[id]; changed++; }
   links = {...(o.links || {}), ...links};
-  return changed;
+  return changed + migrate();
 }
 async function gSync() {
   if (!gTok || Date.now() >= gExp) throw new Error('Tap Sync now to sign in again.');
@@ -326,9 +341,9 @@ function syncLabel() {
 }
 
 async function startDb() {
-  const t = setTimeout(() => { if (!db) { local = true; lsLoad(); syncLabel(); renderAll(); } }, 10000);
+  const t = setTimeout(() => { if (!db) { local = true; lsLoad(); migrate(); syncLabel(); renderAll(); } }, 10000);
   const d = await window.claude?.use?.('db').catch(() => null);
-  if (!d) { clearTimeout(t); local = true; lsLoad(); syncLabel(); renderAll(); if (!window.claude) gArm(); return; }
+  if (!d) { clearTimeout(t); local = true; lsLoad(); migrate(); syncLabel(); renderAll(); if (!window.claude) gArm(); return; }
   db = d;
   db.collection('inventory').onSnapshot(s => { clearTimeout(t); inv = {}; s.docs.forEach(x => inv[x.id] = x.data()); syncLabel(); renderAll(); },
     e => { setSync('Sync stopped (' + e.code + ')'); });
