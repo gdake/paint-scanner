@@ -116,7 +116,7 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
   </form>
   <div class="brandf"><label for="brandf">Brand</label><input id="brandf" list="brandsAll" placeholder="All brands" autocomplete="off"><button type="button" id="brandx" aria-label="Clear brand" hidden>✕</button><datalist id="brandsAll"></datalist></div>
   <div class="msg" id="msg" hidden></div>
-  <div class="live" id="live" hidden><div class="vwrap"><video id="vid" playsinline muted></video><div class="aim"></div></div><p id="livetip">Point at the barcode</p><label class="batch"><input type="checkbox" id="batch"> Add mode: every scan goes straight to Owned</label><div class="toast" id="toast" hidden></div><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Done</button></div></div>
+  <div class="live" id="live" hidden><div class="vwrap"><video id="vid" playsinline muted></video><div class="aim"></div></div><p id="livetip">Point at the barcode</p><label class="batch"><input type="checkbox" id="batch"> Add mode: every scan goes straight to Owned</label><label class="batch" id="alwayswrap"><input type="checkbox" id="always"> If I already own it, always add another bottle</label><div class="toast" id="toast" hidden></div><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Done</button></div></div>
   <div class="main">
     <div class="tagcol"><div class="tag" id="tag"></div></div>
     <div>
@@ -312,33 +312,52 @@ $('scanbtn').addEventListener('click', async () => {
 // ---------- add mode: continuous scanning straight into Owned ----------
 let batchSeen = new Map(), batchMisses = [], batchAdded = [], lastUndo = null;
 try { $('batch').checked = localStorage.getItem('paint-batch') === '1'; } catch (e) {}
-$('batch').addEventListener('change', () => { try { localStorage.setItem('paint-batch', $('batch').checked ? '1' : '0'); } catch (e) {} });
+const syncAlways = () => $('alwayswrap').hidden = !$('batch').checked;
+syncAlways();
+$('batch').addEventListener('change', () => { syncAlways(); try { localStorage.setItem('paint-batch', $('batch').checked ? '1' : '0'); } catch (e) {} });
 function toast(html, miss) { const t = $('toast'); t.innerHTML = html; t.className = 'toast' + (miss ? ' miss' : ''); t.hidden = false; }
 function beep(ok) { try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 1500 : 400; g.gain.value = .15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? .1 : .3)); } catch (e) {} navigator.vibrate?.(ok ? 60 : [80, 60, 80]); }
+let askOpen = false;
+try { $('always').checked = localStorage.getItem('paint-always') === '1'; } catch (e) {}
+$('always').addEventListener('change', () => { try { localStorage.setItem('paint-always', $('always').checked ? '1' : '0'); } catch (e) {} });
 async function batchHit(code) {
+  if (askOpen) return;  // waiting for Add another / Skip
   const u = normUpc(code) || String(code), now = Date.now();
-  if (batchSeen.has(u) && now - batchSeen.get(u) < 4000) return;  // same bottle still in view
+  const seen = batchSeen.get(u);
+  if (seen && seen > now - 3000) { if (seen < now) batchSeen.set(u, now); return; }  // same bottle still in view: wait until it has been out of view 3 s
   batchSeen.set(u, now);
   const i = /^\d{6,14}$/.test(String(code).trim()) ? lookupUpc(code) : null;
   if (i == null) { if (!batchMisses.includes(code)) batchMisses.push(code); beep(false); toast('Not found: <code>' + esc(code) + '</code>. Saved to sort out after.', true); return; }
   if (!db && !local) { toast('Still connecting… scan again in a moment.', true); return; }
   const k = key(i), id = docId(k), p = P[i], l = L[p[0]], old = inv[id], ts = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   const label = esc([l[0], p[1], p[2]].filter(Boolean).join(' '));
-  if (old?.status === 'owned' && batchAdded.includes(id)) { beep(true); toast('Already added: ' + label); return; }
+  const have = old?.status === 'owned' ? (old.qty || 1) : (!old && p[4] ? 1 : 0);
+  if (have && !$('always').checked) {
+    askOpen = true; beep(true);
+    toast('<span>You already own <b>' + have + '</b> of <b>' + label + '</b>.</span><span><button type="button" data-ask="add" data-i="' + i + '" data-u="' + esc(u) + '">Add another</button> <button type="button" data-ask="skip">Skip</button></span>');
+    return;
+  }
+  await addOwned(i, u, have);
+}
+async function addOwned(i, u, have) {
+  const k = key(i), id = docId(k), p = P[i], l = L[p[0]], old = inv[id], ts = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const label = esc([l[0], p[1], p[2]].filter(Boolean).join(' '));
   const prev = old ? {...old} : null;
-  inv[id] = {key: k, brand: l[0], line: l[1], code: p[1], name: p[2], status: 'owned', qty: old?.status === 'owned' ? (old.qty || 1) : 1, upc: old?.upc ?? null, updated_at: ts};
+  inv[id] = {key: k, brand: l[0], line: l[1], code: p[1], name: p[2], status: 'owned', qty: have + 1, upc: old?.upc ?? null, updated_at: ts};
   await put('inventory/' + id, inv[id]); batchAdded.push(id); lastUndo = {id, prev, u};
-  beep(true); toast('<span>Owned: <b>' + label + '</b>' + (old?.status === 'owned' ? ' (already owned)' : '') + '</span><button type="button" id="undo">Undo</button>');
+  beep(true); toast('<span>Owned: <b>' + label + '</b>' + (have ? ' (now ' + (have + 1) + ')' : '') + '</span><button type="button" id="undo">Undo</button>');
   syncLabel();
 }
 $('toast').addEventListener('click', async e => {
+  const a = e.target.closest('[data-ask]');
+  if (a) { askOpen = false; batchSeen.set(a.dataset.u || '', Date.now()); if (a.dataset.ask === 'add') { const i = +a.dataset.i, d = inv[docId(key(i))]; await addOwned(i, a.dataset.u, d?.status === 'owned' ? (d.qty || 1) : 1); } else toast('Skipped.'); return; }
   if (e.target.id !== 'undo' || !lastUndo) return;
   const {id, prev, u} = lastUndo; lastUndo = null; batchSeen.set(u, Date.now() + 30000);  // don't re-add it while still in view batchAdded = batchAdded.filter(x => x !== id);
   if (prev) { inv[id] = prev; await put('inventory/' + id, prev); } else { delete inv[id]; if (db) await db.doc('inventory/' + id).delete().catch(() => {}); else lsSave(); }
   toast('Undone.'); syncLabel();
 });
 $('stop').addEventListener('click', () => {
-  stopLive(); $('toast').hidden = true;
+  stopLive(); $('toast').hidden = true; askOpen = false;
   if (batchAdded.length || batchMisses.length) {
     msg(batchAdded.length + ' added to Owned.' + (batchMisses.length ? ' Not found (search each and tap the paint to link it): ' + batchMisses.map(c => '<button type="button" class="addnew" data-miss="' + esc(c) + '">' + esc(c) + '</button>').join(' ') : ''));
     tab = 'owned'; renderAll();
