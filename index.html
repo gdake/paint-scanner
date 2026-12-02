@@ -128,7 +128,8 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
         <button type="button" id="exp">Export backup</button>
         <label class="imp">Import backup<input type="file" id="imp" accept=".json,application/json" hidden></label>
         <div id="gbox" hidden><p id="gstat">Use the same inventory on your phone and computer: sign in with Google. It is kept in a hidden app folder in your own Google Drive.</p>
-          <button type="button" id="gsync">Sync with Google Drive</button><button type="button" id="goff" hidden>Stop syncing</button></div>
+          <button type="button" id="gsync">Sync with Google Drive</button><button type="button" id="goff" hidden>Stop syncing</button>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="checkbox" id="gcopy" style="width:22px;height:22px"> Also keep a visible copy in my Drive (folder "Paint Inventory")</label></div>
       </div>
       <div class="backup" id="unkbox" hidden>
         <p id="unktxt"></p>
@@ -197,9 +198,12 @@ $('imp').addEventListener('change', async e => {
 const GCLIENT = '1088111916765-q0dv86ien2fo5b1r30otaeq1ab6gdkae.apps.googleusercontent.com';  // OAuth web client id; empty = feature hidden
 const GFILE = 'paint-inventory.json', GAPI = 'https://www.googleapis.com/';
 let gTok = null, gExp = 0, gFileId = null, gTimer = null, gBusy = null, gClient = null;
-let gOn = false; try { gOn = localStorage.getItem('paint-gsync') === '1'; } catch (e) {}
+let gOn = false, gCopy = false; try { gOn = localStorage.getItem('paint-gsync') === '1'; gCopy = localStorage.getItem('paint-gcopy') === '1'; } catch (e) {}
+const SC_APP = 'https://www.googleapis.com/auth/drive.appdata', SC_FILE = 'https://www.googleapis.com/auth/drive.file';
+let gHasFile = false, gDir = null, gCopyId = null;
 const gStat = t => { $('gstat').textContent = t; };
 function showG() {
+  $('gcopy').checked = gCopy;
   $('gbox').hidden = !GCLIENT; if (GCLIENT) gLoad().catch(() => {}); $('gsync').textContent = gOn ? 'Sync now' : 'Sync with Google Drive'; $('goff').hidden = !gOn;
 }
 function gLoad() {
@@ -211,10 +215,10 @@ async function gToken() {
   if (gTok && Date.now() < gExp) return gTok;
   await gLoad();
   return new Promise((ok, bad) => {
-    gClient = google.accounts.oauth2.initTokenClient({client_id: GCLIENT, scope: 'https://www.googleapis.com/auth/drive.appdata',
-      callback: r => { if (r.error) return bad(new Error(r.error)); gTok = r.access_token; gExp = Date.now() + (r.expires_in - 60) * 1000; ok(gTok); },
+    gClient = google.accounts.oauth2.initTokenClient({client_id: GCLIENT, scope: SC_APP + (gCopy ? ' ' + SC_FILE : ''), include_granted_scopes: true,
+      callback: r => { if (r.error) return bad(new Error(r.error)); gTok = r.access_token; gHasFile = google.accounts.oauth2.hasGrantedAllScopes(r, SC_FILE); gExp = Date.now() + (r.expires_in - 60) * 1000; ok(gTok); },
       error_callback: e => bad(new Error(e.type === 'popup_closed' ? 'Sign-in closed' : e.type || 'Sign-in failed'))});
-    gClient.requestAccessToken({prompt: gOn ? '' : 'consent'});
+    gClient.requestAccessToken({prompt: gOn && (!gCopy || gHasFile) ? '' : 'consent'});
   });
 }
 async function gFetch(url, opt = {}) {
@@ -251,8 +255,27 @@ async function gSync() {
   }
   try { localStorage.setItem(LS, JSON.stringify({inv, links, tomb})); } catch (e) {}
   if (n) { syncLabel(); renderAll(); }
+  if (gCopy && gHasFile) await gVisible();
   gStat('Synced with Google Drive ' + new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + (n ? ' · ' + n + ' changes from your other devices' : '') + '.');
 }
+// readable copy (same format as Export backup) in My Drive / Paint Inventory / inventory.json
+async function gVisible() {
+  const find = async q => (await (await gFetch('drive/v3/files?fields=files(id)&q=' + encodeURIComponent(q + ' and trashed=false'))).json()).files?.[0]?.id || null;
+  if (!gDir) gDir = await find("name='Paint Inventory' and mimeType='application/vnd.google-apps.folder'");
+  if (!gDir) gDir = (await (await gFetch('drive/v3/files?fields=id', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Paint Inventory', mimeType: 'application/vnd.google-apps.folder'})})).json()).id;
+  if (!gCopyId) gCopyId = await find("name='inventory.json' and '" + gDir + "' in parents");
+  const body = JSON.stringify(Object.values(inv), null, 1);
+  if (gCopyId) return gFetch('upload/drive/v3/files/' + gCopyId + '?uploadType=media', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body});
+  const fd = new FormData();
+  fd.append('metadata', new Blob([JSON.stringify({name: 'inventory.json', parents: [gDir]})], {type: 'application/json'}));
+  fd.append('file', new Blob([body], {type: 'application/json'}));
+  gCopyId = (await (await gFetch('upload/drive/v3/files?uploadType=multipart&fields=id', {method: 'POST', body: fd})).json()).id;
+}
+$('gcopy').addEventListener('change', async e => {
+  gCopy = e.target.checked; try { localStorage.setItem('paint-gcopy', gCopy ? '1' : ''); } catch (err) {}
+  if (gCopy && gOn && !gHasFile) { try { gTok = null; gStat('Asking Google for permission to save the copy…'); await gToken(); await gRun(); } catch (err) { gStat(err.message); } }
+  else if (gCopy && gOn) gRun();
+});
 function gRun() { gBusy = (gBusy || Promise.resolve()).then(gSync).catch(e => gStat(e.message)); return gBusy; }
 function gSoon() { if (!gOn || !gTok) return; clearTimeout(gTimer); gTimer = setTimeout(gRun, 3000); }
 $('gsync').addEventListener('click', async () => {
