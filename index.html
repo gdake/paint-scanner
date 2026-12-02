@@ -66,6 +66,9 @@ h1{font-size:28px;line-height:1.05;letter-spacing:-.02em;margin:4px 0;font-stret
 .qty{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:15px;color:var(--mute)}
 .qty button{width:56px;height:56px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:700 20px Archivo,sans-serif;cursor:pointer}
 .qty output{font:700 20px Archivo,sans-serif;color:var(--ink);min-width:2ch;text-align:center}
+.addf label{display:block;font-size:14px;color:var(--mute);margin-top:10px}
+.addf input{display:block;width:100%;height:52px;margin-top:4px;font:17px Archivo,sans-serif;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.msg .addnew{margin-top:8px;height:48px;padding:0 16px;border-radius:10px;border:2px solid var(--acc);background:var(--bg);color:var(--acc);font:700 16px Archivo,sans-serif;cursor:pointer}
 .link{margin-top:10px;font-size:14px;display:flex;gap:8px;align-items:center}
 .link input{width:20px;height:20px}
 .empty{padding:28px 16px;text-align:center;color:var(--mute);font-size:15px}
@@ -294,8 +297,10 @@ function gotCode(code) {
   const i = lookupUpc(code);
   if (i != null) { pendingUpc = null; msg(''); show(i, true); return; }
   pendingUpc = normUpc(code);
-  msg('No paint for barcode <code>' + esc(code) + '</code>. Search for it below and tap it to link this barcode.');
-  $('q').value = ''; $('q').focus(); cur = null; renderTag();
+  const k = links[pendingUpc], mine = k && Object.values(inv).find(d => d.key === k);
+  if (mine) { msg('Barcode <code>' + esc(code) + '</code> is your own entry: <b>' + esc([mine.brand, mine.line, mine.code, mine.name].filter(Boolean).join(' · ')) + '</b> (' + esc(ST[mine.status] || mine.status) + ').'); pendingUpc = null; return; }
+  msg('No paint for barcode <code>' + esc(code) + '</code>. Search below and tap the paint to link this barcode, or <button type="button" class="addnew" id="addnew">Add it as a new paint</button>');
+  $('q').value = ''; cur = null; renderTag();
 }
 
 // ---------- actions ----------
@@ -344,7 +349,31 @@ function renderTag() {
     (pendingUpc ? '<label class="link"><input type="checkbox" id="lnk" checked> Link barcode <code>' + esc(pendingUpc) + '</code> to this paint</label>' : '') +
     '</div>';
 }
+$('msg').addEventListener('click', e => { if (e.target.id === 'addnew') showAddForm(); });
+function showAddForm(pre = {}) {
+  cur = null; nudge = false;
+  const brands = [...new Set(L.map(l => l[0]))].sort();
+  $('tag').innerHTML = '<div class="tinfo addf"><div class="pname">New paint' + (pendingUpc ? ' for barcode <code>' + esc(pendingUpc) + '</code>' : '') + '</div>' +
+    '<label>Brand<input id="nb" list="brands" value="' + esc(pre.brand || '') + '" autocomplete="off"></label><datalist id="brands">' + brands.map(b => '<option value="' + esc(b) + '">').join('') + '</datalist>' +
+    '<label>Line / range<input id="nl" value="' + esc(pre.line || '') + '" placeholder="e.g. Model Color"></label>' +
+    '<label>Code<input id="nc" value="' + esc(pre.code || '') + '" placeholder="e.g. 70.951"></label>' +
+    '<label>Colour name<input id="nn" value="' + esc(pre.name || '') + '"></label>' +
+    '<div class="stat">' + Object.keys(ST).map(s => '<button type="button" data-new="' + s + '"' + (s === 'owned' ? ' class="nudge"' : '') + '>' + ST[s] + '</button>').join('') + '</div></div>';
+  $('nb').focus();
+}
+async function saveNew(s) {
+  const brand = $('nb').value.trim(), line = $('nl').value.trim(), code = $('nc').value.trim(), name = $('nn').value.trim();
+  if (!brand || !(name || code)) { msg('Brand and a code or name are needed.'); return; }
+  if (!db && !local) { msg('Still connecting to your saved inventory… try again in a moment.'); return; }
+  const k = [brand, line, code, name || code].join('|'), id = docId(k), now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  inv[id] = {key: k, brand, line, code, name: name || code, status: s, qty: s === 'owned' ? 1 : null, upc: pendingUpc, custom: true, updated_at: now};
+  await put('inventory/' + id, inv[id]);
+  if (pendingUpc) { links[pendingUpc] = k; await put('upclinks/' + pendingUpc, {key: k, at: now}); }
+  msg('Saved <b>' + esc([brand, line, code, name].filter(Boolean).join(' · ')) + '</b> as ' + esc(ST[s]) + '. Next scan of this barcode will find it.');
+  pendingUpc = null; syncLabel(); renderAll();
+}
 $('tag').addEventListener('click', e => {
+  const n = e.target.closest('[data-new]'); if (n) return saveNew(n.dataset.new);
   const s = e.target.closest('[data-s]'); if (s) return setStatus(s.dataset.s);
   const q = e.target.closest('[data-q]'); if (q) return setQty(+q.dataset.q);
 });
@@ -401,7 +430,8 @@ async function shrink(file) {
 const brandList = () => [...new Set(L.map(l => l[0]))].join('; ');
 $('idbtn').addEventListener('click', () => $('idcam').click());
 $('idcam').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f || !sample) return;
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!sample) return ocrIdentify(f);
   $('idbtn').disabled = true; msg('Reading the label… (can take 10-30 s)');
   try {
     const blob = await shrink(f);
@@ -420,8 +450,43 @@ $('idcam').addEventListener('change', async e => {
   } finally { $('idbtn').disabled = false; }
 });
 async function startSample() {
-  sample = await window.claude?.use?.('sample').catch(() => null);
+  if (!window.claude) { $('idbtn').hidden = false; return; } // standalone copy: on-device text reading
+  sample = await window.claude.use('sample').catch(() => null);
   if (sample) $('idbtn').hidden = false;
+}
+// On-device OCR (standalone copy): read label text, then rank catalogue paints by brand, code and name words found.
+let tess = null;
+function loadTess() {
+  return tess ||= new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'; sc.onload = () => ok(window.Tesseract); sc.onerror = () => { tess = null; bad(new Error('text reader did not load')); }; document.head.append(sc); });
+}
+function rankByText(text) {
+  const t = ' ' + text.toLowerCase().replace(/[^a-z0-9.\- ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  const words = new Set(t.trim().split(' ').filter(w => w.length > 2));
+  const brands = new Set(L.filter(l => t.includes(' ' + l[0].toLowerCase() + ' ') || t.includes(l[0].toLowerCase())).map(l => l[0]));
+  const scored = [];
+  P.forEach((p, i) => {
+    const l = L[p[0]]; if (brands.size && !brands.has(l[0])) return;
+    let sc = brands.size ? 3 : 0;
+    const code = p[1].toLowerCase(); if (code.length > 1 && t.includes(' ' + code + ' ')) sc += 6; else if (code.length > 2 && t.includes(code)) sc += 3;
+    const nw = p[2].toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2); if (nw.length) sc += 5 * nw.filter(w => words.has(w)).length / nw.length;
+    if (l[1].toLowerCase().split(/\s+/).some(w => w.length > 3 && words.has(w))) sc += 1;
+    if (sc > 3.5) scored.push([sc, i]);
+  });
+  return {brands: [...brands], hits: scored.sort((a, b) => b[0] - a[0]).slice(0, 30).map(x => x[1])};
+}
+async function ocrIdentify(f) {
+  $('idbtn').disabled = true; msg('Reading the label text on this phone… (first time downloads the reader, ~15 s)');
+  try {
+    const T = await loadTess();
+    const img = await shrink(f);
+    const {data} = await T.recognize(img, 'eng');
+    const text = (data.text || '').trim();
+    const r = rankByText(text);
+    results = r.hits; tab = 'results'; limit = 100;
+    msg('Read: <b>' + esc(text.replace(/\s+/g, ' ').slice(0, 140) || 'nothing legible') + '</b>. ' + (r.hits.length ? 'Best matches below; tap the right one.' : 'No match. Search by name, or <button type="button" class="addnew" id="addnew">Add it as a new paint</button>'));
+    renderAll(); if (r.hits.length === 1) show(r.hits[0], true);
+  } catch (err) { msg('Could not read the label (' + esc(err?.message || err) + '). Try closer and flat, or search.'); }
+  finally { $('idbtn').disabled = false; }
 }
 
 // ---------- #upc-<digits> in the URL (barcode-scanner apps can open this page with the code) ----------
