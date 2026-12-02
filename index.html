@@ -222,7 +222,7 @@ function lookupUpc(code) {
 const hints = new Map();
 function zreader() {
   const Z = ZXing;
-  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
+  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.DATA_MATRIX]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
   const r = new Z.MultiFormatReader(); r.setHints(hints); return r;
 }
 async function decodeCanvas(c) { try { return zreader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c)))).getText(); } catch (e) { return null; } }
@@ -230,11 +230,11 @@ async function decode(file) {
   const img = await createImageBitmap(file);
   const tries = [1600, 1000, 2400];
   if ('BarcodeDetector' in window) {
-    try { const r = await new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128']}).detect(img); if (r[0]) return r[0].rawValue; } catch (e) {}
+    try { const r = await new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}).detect(img); if (r[0]) return r[0].rawValue; } catch (e) {}
   }
   if (!window.ZXing) throw new Error('scanner library did not load');
   const Z = ZXing;
-  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
+  if (!hints.size) { hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.DATA_MATRIX]); hints.set(Z.DecodeHintType.TRY_HARDER, true); }
   const reader = zreader();
   for (const max of tries) for (const rot of [0, 90]) {
     const s = Math.min(1, max / Math.max(img.width, img.height));
@@ -260,7 +260,7 @@ async function startLive() {
   try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}); }
   catch (e) { stream = null; return false; }
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
-  const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128']}) : null;
+  const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
   const c = document.createElement('canvas');
   const tick = async () => {
     if (!stream) return;
@@ -293,7 +293,17 @@ $('cam').addEventListener('change', async e => {
   gotCode(code);
 });
 
+// QR / Data Matrix codes carry text or a web address: pull out a paint code (e.g. 72.120, AK11001) or brand words and search
+function gotText(txt) {
+  let t = String(txt); try { const u = new URL(t); t = decodeURIComponent(u.pathname + ' ' + u.search).replace(/[\/_?=&+-]+/g, ' '); } catch (e) {}
+  const code = (t.match(/\b\d{2}\.\d{3}\b/) || t.match(/\b[A-Za-z]{1,4}\d{3,6}\b/) || [])[0];
+  const q = code || t.replace(/[^\w. ]+/g, ' ').trim().split(/\s+/).slice(-4).join(' ');
+  $('q').value = q; results = search(q); tab = 'results'; limit = 100;
+  msg('Read a QR code: <code>' + esc(String(txt).slice(0, 80)) + '</code>. ' + (results.length ? 'Tap the right paint below.' : 'No match; edit the search.'));
+  renderAll(); if (results.length === 1) show(results[0], true);
+}
 function gotCode(code) {
+  if (!/^\d{6,14}$/.test(String(code).trim())) return gotText(code);
   const i = lookupUpc(code);
   if (i != null) { pendingUpc = null; msg(''); show(i, true); return; }
   pendingUpc = normUpc(code);
@@ -428,7 +438,12 @@ async function shrink(file) {
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
 }
 const brandList = () => [...new Set(L.map(l => l[0]))].join('; ');
-$('idbtn').addEventListener('click', () => $('idcam').click());
+const APP_URL = 'https://gdake.github.io/paint-scanner/';
+const PRIVATE_URL = 'https://claude.ai/artifact/JgTCmpxLHnG1oLsebNdmaD';
+$('idbtn').addEventListener('click', () => {
+  if (sample) return $('idcam').click();
+  msg('Read a label: <a class="addnew" href="' + PRIVATE_URL + '#label">Read with Claude (best)</a> <label class="addnew" for="idcam">Read on this phone</label>');
+});
 $('idcam').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   if (!sample) return ocrIdentify(f);
@@ -443,7 +458,9 @@ $('idcam').addEventListener('change', async e => {
     let hit = [];
     for (const t of tries) { hit = search(t); if (hit.length) break; }
     results = hit; tab = 'results'; $('q').value = tries[0] || '';
-    msg('Label read as: <b>' + esc([b, j.line, code, name].filter(Boolean).join(' · ') || 'nothing legible') + '</b>. ' + (hit.length === 1 ? '' : hit.length ? 'Tap the right one below.' : 'No match; edit the search.'));
+    const back = APP_URL + '#q=' + encodeURIComponent(tries[0] || '');
+    msg('Label read as: <b>' + esc([b, j.line, code, name].filter(Boolean).join(' · ') || 'nothing legible') + '</b>. ' + (hit.length === 1 ? '' : hit.length ? 'Tap the right one below.' : 'No match; edit the search.') +
+      ' <a class="addnew" href="' + esc(back) + '">Open this in the Paint Inventory app</a>');
     renderAll(); if (hit.length === 1) show(hit[0], true);
   } catch (err) {
     msg(err?.code === 'not_granted' ? 'Label reading was not allowed.' : err?.code === 'rate_limited' ? 'Too many requests; wait a minute.' : 'Could not read the label (' + esc(err?.code || err?.message || err) + ').');
@@ -462,12 +479,15 @@ function loadTess() {
 function rankByText(text) {
   const t = ' ' + text.toLowerCase().replace(/[^a-z0-9.\- ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
   const words = new Set(t.trim().split(' ').filter(w => w.length > 2));
-  const brands = new Set(L.filter(l => t.includes(' ' + l[0].toLowerCase() + ' ') || t.includes(l[0].toLowerCase())).map(l => l[0]));
+  const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({length: b.length + 1}, (_, j) => j); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } } return d[b.length]; };
+  const brands = new Set(L.filter(l => { const bn = l[0].toLowerCase(); return t.includes(bn) || (bn.length >= 5 && !bn.includes(' ') && [...words].some(w => lev(w, bn) <= (bn.length >= 7 ? 2 : 1))); }).map(l => l[0]));
+  const digitRuns = new Set((t.replace(/(?<=[a-z]*\d[a-z0-9]*)o|o(?=\d)/g, '0').match(/\d{2,}/g) || []));
   const scored = [];
   P.forEach((p, i) => {
     const l = L[p[0]]; if (brands.size && !brands.has(l[0])) return;
     let sc = brands.size ? 3 : 0;
     const code = p[1].toLowerCase(); if (code.length > 1 && t.includes(' ' + code + ' ')) sc += 6; else if (code.length > 2 && t.includes(code)) sc += 3;
+    else if (brands.size) { const cd = (code.match(/\d{2,}/g) || []).pop(); if (cd && digitRuns.has(cd)) sc += 4; }
     const nw = p[2].toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2); if (nw.length) sc += 5 * nw.filter(w => words.has(w)).length / nw.length;
     if (l[1].toLowerCase().split(/\s+/).some(w => w.length > 3 && words.has(w))) sc += 1;
     if (sc > 3.5) scored.push([sc, i]);
@@ -491,6 +511,9 @@ async function ocrIdentify(f) {
 
 // ---------- #upc-<digits> in the URL (barcode-scanner apps can open this page with the code) ----------
 function hashRoute() {
+  if (location.hash === '#label' && window.claude) { msg('<label class="addnew" for="idcam">Take a photo of the label</label> Claude reads it and finds the paint.'); return; }
+  const qm = location.hash.match(/^#q=(.*)$/);
+  if (qm && P.length) { const v = decodeURIComponent(qm[1]); $('q').value = v; results = search(v); tab = 'results'; limit = 100; msg(''); renderAll(); if (results.length === 1) show(results[0], true); try { history.replaceState(null, '', location.pathname); } catch (e) {} return; }
   const m = location.hash.match(/^#upc-(\d{6,14})$/);
   if (m && P.length) { gotCode(m[1]); renderAll(); try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
 }
