@@ -104,7 +104,7 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
     <input id="q" type="search" placeholder="Search brand, code, name or type barcode" autocomplete="off" enterkeyhint="search">
   </form>
   <div class="msg" id="msg" hidden></div>
-  <div class="live" id="live" hidden><video id="vid" playsinline muted></video><div class="aim"></div><p>Point at the barcode</p><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Cancel</button></div></div>
+  <div class="live" id="live" hidden><video id="vid" playsinline muted></video><div class="aim"></div><p id="livetip">Point at the barcode</p><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Cancel</button></div></div>
   <div class="main">
     <div class="tagcol"><div class="tag" id="tag"></div></div>
     <div>
@@ -255,13 +255,15 @@ function camAllowed() {
   const pp = document.permissionsPolicy || document.featurePolicy;
   return pp?.allowsFeature ? pp.allowsFeature('camera') : true;
 }
-function stopLive() { clearTimeout(loop); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
+function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
 async function startLive() {
   try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}); }
   catch (e) { stream = null; return false; }
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
   const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
   const c = document.createElement('canvas');
+  $('livetip').textContent = 'Point at the barcode or QR code';
+  window._tipT = setTimeout(() => { if (stream) $('livetip').textContent = 'Not reading? Fill the frame with the barcode, hold steady in good light. Or tap Use photo instead: a sharp photo of the barcode often works.'; }, 6000);
   const tick = async () => {
     if (!stream) return;
     let code = null;
@@ -441,8 +443,7 @@ const brandList = () => [...new Set(L.map(l => l[0]))].join('; ');
 const APP_URL = 'https://gdake.github.io/paint-scanner/';
 const PRIVATE_URL = 'https://claude.ai/artifact/JgTCmpxLHnG1oLsebNdmaD';
 $('idbtn').addEventListener('click', () => {
-  if (sample) return $('idcam').click();
-  msg('Read a label: <a class="addnew" href="' + PRIVATE_URL + '#label">Read with Claude (best)</a> <label class="addnew" for="idcam">Read on this phone</label>');
+  $('idcam').click();
 });
 $('idcam').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -492,20 +493,29 @@ function rankByText(text) {
     if (l[1].toLowerCase().split(/\s+/).some(w => w.length > 3 && words.has(w))) sc += 1;
     if (sc > 3.5) scored.push([sc, i]);
   });
-  return {brands: [...brands], hits: scored.sort((a, b) => b[0] - a[0]).slice(0, 30).map(x => x[1])};
+  scored.sort((a, b) => b[0] - a[0]);
+  return {brands: [...brands], top: scored[0]?.[0] || 0, hits: scored.slice(0, 30).map(x => x[1])};
 }
+const claudeLink = () => ' <a class="addnew" href="' + PRIVATE_URL + '#label">Read with Claude</a>';
+const photoTips = 'Tips: fill the frame with the label or barcode, hold it flat to the camera, good light, no glare.';
 async function ocrIdentify(f) {
-  $('idbtn').disabled = true; msg('Reading the label text on this phone… (first time downloads the reader, ~15 s)');
+  $('idbtn').disabled = true; msg('Looking for a barcode in the photo…');
   try {
+    const bc = await decode(f).catch(() => null);
+    if (bc) { gotCode(bc); renderAll(); return; }
+    msg('No barcode in the photo. Reading the label text… (first time downloads the reader, ~15 s)');
     const T = await loadTess();
     const img = await shrink(f);
     const {data} = await T.recognize(img, 'eng');
     const text = (data.text || '').trim();
     const r = rankByText(text);
     results = r.hits; tab = 'results'; limit = 100;
-    msg('Read: <b>' + esc(text.replace(/\s+/g, ' ').slice(0, 140) || 'nothing legible') + '</b>. ' + (r.hits.length ? 'Best matches below; tap the right one.' : 'No match. Search by name, or <button type="button" class="addnew" id="addnew">Add it as a new paint</button>'));
+    const sure = r.top >= 7;
+    msg('Read: <b>' + esc(text.replace(/\s+/g, ' ').slice(0, 140) || 'nothing legible') + '</b>. ' +
+      (r.hits.length ? (sure ? 'Best matches below; tap the right one.' : 'Not sure about these matches. ') : 'No match. ') +
+      (sure ? '' : photoTips + ' Try again, or let Claude read it (take the photo again there):' + claudeLink() + (r.hits.length ? '' : ' <button type="button" class="addnew" id="addnew">Add it as a new paint</button>')));
     renderAll(); if (r.hits.length === 1) show(r.hits[0], true);
-  } catch (err) { msg('Could not read the label (' + esc(err?.message || err) + '). Try closer and flat, or search.'); }
+  } catch (err) { msg('Could not read the label (' + esc(err?.message || err) + '). ' + photoTips + claudeLink()); }
   finally { $('idbtn').disabled = false; }
 }
 
