@@ -491,7 +491,12 @@ $('scanbtn').addEventListener('click', async () => {
   if (!camAllowed()) { msg('Live camera is not allowed in this frame (permissions policy), so Scan takes a photo. Use "Open in browser" for live scan.'); $('cam').click(); return; }
   if (liveFailed) { liveFailed = false; $('cam').click(); return; }  // one photo, then next Scan retries live
   const r = await startLive();
-  if (r !== true) { liveFailed = true; msg(camWhy(r) + ' Tap Scan again to take a photo instead.'); }
+  if (r !== true) {
+    liveFailed = true;
+    let ps = '?'; try { ps = (await navigator.permissions.query({name: 'camera'})).state; } catch (e) {}
+    const pwa = matchMedia('(display-mode: standalone)').matches ? 'app' : 'tab';
+    msg(camWhy(r) + ' Tap Scan again to take a photo instead. <small>(permission: ' + ps + ', ' + pwa + ', visible: ' + document.visibilityState + ', focus: ' + document.hasFocus() + ')</small>');
+  }
 });
 // release the camera when the page is hidden so other apps/tabs can use it
 const camRelease = () => { if (stream) stopLive(); };
