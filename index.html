@@ -440,9 +440,26 @@ function camAllowed() {
   return pp?.allowsFeature ? pp.allowsFeature('camera') : true;
 }
 function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
+// try strict -> loose constraints; a permission denial stops at once, a busy/odd camera gets the looser asks
+async function getCam() {
+  const asks = [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}, {video: {facingMode: {ideal: 'environment'}}, audio: false}, {video: true, audio: false}];
+  let last = null;
+  for (const a of asks) {
+    try { return await navigator.mediaDevices.getUserMedia(a); }
+    catch (e) { last = e; if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') break; }
+  }
+  throw last || new Error('getUserMedia failed');
+}
+function camWhy(e) {
+  const n = e?.name || 'Error', m = e?.message ? ': ' + e.message : '', raw = ' [' + n + m + ']';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access was refused' + raw + '. Check Chrome site settings > Camera AND Android Settings > Apps > Chrome > Permissions > Camera.';
+  if (n === 'NotReadableError' || n === 'AbortError' || n === 'TrackStartError') return 'Camera is busy or would not start' + raw + '. Close other apps/tabs using the camera (Lens, Camera, another scanner tab), then tap Scan again.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No usable camera found' + raw + '.';
+  return 'Live camera failed' + raw + '.';
+}
 async function startLive() {
-  try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}); }
-  catch (e) { stream = null; return false; }
+  try { stream = await getCam(); }
+  catch (e) { stream = null; console.warn('getUserMedia', e); return e || new Error('unknown'); }
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
   const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
   const c = document.createElement('canvas');
@@ -465,9 +482,15 @@ async function startLive() {
 }
 let liveFailed = false;
 $('scanbtn').addEventListener('click', async () => {
-  if (liveFailed || !camAllowed()) { $('cam').click(); return; }
-  if (!(await startLive())) { liveFailed = true; msg('Live camera is blocked on this page, so Scan takes a photo instead. Tap Scan again.'); }
+  if (!camAllowed()) { msg('Live camera is not allowed in this frame (permissions policy), so Scan takes a photo. Use "Open in browser" for live scan.'); $('cam').click(); return; }
+  if (liveFailed) { liveFailed = false; $('cam').click(); return; }  // one photo, then next Scan retries live
+  const r = await startLive();
+  if (r !== true) { liveFailed = true; msg(camWhy(r) + ' Tap Scan again to take a photo instead.'); }
 });
+// release the camera when the page is hidden so other apps/tabs can use it
+const camRelease = () => { if (stream) stopLive(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') camRelease(); });
+window.addEventListener('pagehide', camRelease);
 // ---------- add mode: continuous scanning straight into Owned ----------
 let batchSeen = new Map(), batchMisses = [], batchAdded = [], lastUndo = null;
 try { $('batch').checked = localStorage.getItem('paint-batch') === '1'; } catch (e) {}
