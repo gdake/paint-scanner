@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Camera test</title>
+<style>body{font:18px system-ui;background:#111;color:#eee;margin:16px}button{font-size:22px;padding:14px 22px;margin:6px 0}video{width:100%;background:#000}pre{white-space:pre-wrap;font-size:14px}</style></head><body>
+<h2>Camera test</h2>
+<p id="st"></p>
+<button id="go">Start camera</button> <button id="stop">Stop</button>
+<video id="v" playsinline muted autoplay></video>
+<pre id="log"></pre>
+<script>
+const log = s => { document.getElementById('log').textContent = new Date().toISOString().slice(11, 19) + ' ' + s + '\n' + document.getElementById('log').textContent; };
+const st = () => document.getElementById('st').textContent = 'visibility: ' + document.visibilityState + ' · focus: ' + document.hasFocus() + ' · ' + (matchMedia('(display-mode: standalone)').matches ? 'app' : 'tab') + ' · prerendering: ' + !!document.prerendering;
+setInterval(st, 500); st();
+log('loaded, visibility=' + document.visibilityState + ', prerendering=' + !!document.prerendering + ', sw=' + !!navigator.serviceWorker?.controller);
+document.addEventListener('visibilitychange', () => log('visibilitychange -> ' + document.visibilityState));
+document.addEventListener('prerenderingchange', () => log('prerenderingchange'));
+addEventListener('pageshow', e => log('pageshow persisted=' + e.persisted));
+addEventListener('focus', () => log('focus')); addEventListener('blur', () => log('blur'));
+navigator.permissions?.query({name: 'camera'}).then(p => { log('camera permission=' + p.state); p.onchange = () => log('camera permission -> ' + p.state); }).catch(e => log('perm query ' + e));
+let s = null;
+document.getElementById('go').onclick = async () => {
+  log('click, visibility=' + document.visibilityState);
+  try { s = await navigator.mediaDevices.getUserMedia({video: true, audio: false}); document.getElementById('v').srcObject = s; log('OK ' + s.getVideoTracks()[0].label); }
+  catch (e) { log('FAIL ' + e.name + ': ' + e.message); }
+};
+document.getElementById('stop').onclick = () => { s?.getTracks().forEach(t => t.stop()); s = null; log('stopped'); };
+</script></body></html>
