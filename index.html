@@ -439,7 +439,7 @@ function camAllowed() {
   const pp = document.permissionsPolicy || document.featurePolicy;
   return pp?.allowsFeature ? pp.allowsFeature('camera') : true;
 }
-function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
+function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; const v = $('vid'); v.pause(); v.srcObject = null; $('live').hidden = true; }
 // try strict -> loose constraints; a permission denial stops at once, a busy/odd camera gets the looser asks
 async function getCam() {
   const asks = [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}, {video: {facingMode: {ideal: 'environment'}}, audio: false}, {video: true, audio: false}];
@@ -452,14 +452,20 @@ async function getCam() {
 }
 function camWhy(e) {
   const n = e?.name || 'Error', m = e?.message ? ': ' + e.message : '', raw = ' [' + n + m + ']';
-  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access was refused' + raw + '. Check Chrome site settings > Camera AND Android Settings > Apps > Chrome > Permissions > Camera.';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access was refused' + raw + '. If site and Android Chrome permissions are both Allowed: check the Camera access tile in quick settings, close other camera apps, or force-stop Chrome (Settings > Apps > Chrome > Force stop) or reboot; Android sometimes leaves the camera stuck.';
   if (n === 'NotReadableError' || n === 'AbortError' || n === 'TrackStartError') return 'Camera is busy or would not start' + raw + '. Close other apps/tabs using the camera (Lens, Camera, another scanner tab), then tap Scan again.';
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No usable camera found' + raw + '.';
   return 'Live camera failed' + raw + '.';
 }
+let camBusy = false;
 async function startLive() {
+  if (camBusy) return true;  // a start is already in progress (double tap)
+  if (stream) stopLive();    // never open a second stream on top of one already running (it would never be released)
+  camBusy = true;
   try { stream = await getCam(); }
   catch (e) { stream = null; console.warn('getUserMedia', e); return e || new Error('unknown'); }
+  finally { camBusy = false; }
+  if (document.visibilityState === 'hidden') { stopLive(); return true; }  // page went away while the camera was opening
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
   const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
   const c = document.createElement('canvas');
@@ -485,7 +491,12 @@ $('scanbtn').addEventListener('click', async () => {
   if (!camAllowed()) { msg('Live camera is not allowed in this frame (permissions policy), so Scan takes a photo. Use "Open in browser" for live scan.'); $('cam').click(); return; }
   if (liveFailed) { liveFailed = false; $('cam').click(); return; }  // one photo, then next Scan retries live
   const r = await startLive();
-  if (r !== true) { liveFailed = true; msg(camWhy(r) + ' Tap Scan again to take a photo instead.'); }
+  if (r !== true) {
+    liveFailed = true;
+    let ps = '?'; try { ps = (await navigator.permissions.query({name: 'camera'})).state; } catch (e) {}
+    const pwa = matchMedia('(display-mode: standalone)').matches ? 'app' : 'tab';
+    msg(camWhy(r) + ' Tap Scan again to take a photo instead. <small>(permission: ' + ps + ', ' + pwa + ', visible: ' + document.visibilityState + ', focus: ' + document.hasFocus() + ')</small>');
+  }
 });
 // release the camera when the page is hidden so other apps/tabs can use it
 const camRelease = () => { if (stream) stopLive(); };
