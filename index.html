@@ -439,7 +439,7 @@ function camAllowed() {
   const pp = document.permissionsPolicy || document.featurePolicy;
   return pp?.allowsFeature ? pp.allowsFeature('camera') : true;
 }
-function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; $('live').hidden = true; }
+function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; const v = $('vid'); v.pause(); v.srcObject = null; $('live').hidden = true; }
 // try strict -> loose constraints; a permission denial stops at once, a busy/odd camera gets the looser asks
 async function getCam() {
   const asks = [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}, {video: {facingMode: {ideal: 'environment'}}, audio: false}, {video: true, audio: false}];
@@ -457,9 +457,15 @@ function camWhy(e) {
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No usable camera found' + raw + '.';
   return 'Live camera failed' + raw + '.';
 }
+let camBusy = false;
 async function startLive() {
+  if (camBusy) return true;  // a start is already in progress (double tap)
+  if (stream) stopLive();    // never open a second stream on top of one already running (it would never be released)
+  camBusy = true;
   try { stream = await getCam(); }
   catch (e) { stream = null; console.warn('getUserMedia', e); return e || new Error('unknown'); }
+  finally { camBusy = false; }
+  if (document.visibilityState === 'hidden') { stopLive(); return true; }  // page went away while the camera was opening
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
   const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
   const c = document.createElement('canvas');
