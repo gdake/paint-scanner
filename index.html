@@ -116,7 +116,7 @@ ul.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
   </form>
   <div class="brandf"><label for="brandf">Brand</label><input id="brandf" list="brandsAll" placeholder="All brands" autocomplete="off"><button type="button" id="brandx" aria-label="Clear brand" hidden>✕</button><datalist id="brandsAll"></datalist></div>
   <div class="msg" id="msg" hidden></div>
-  <div class="live" id="live" hidden><div class="vwrap"><video id="vid" playsinline muted></video><div class="aim"></div></div><p id="livetip">Point at the barcode</p><label class="batch"><input type="checkbox" id="batch"> Add mode: every scan goes straight to Owned</label><label class="batch" id="alwayswrap"><input type="checkbox" id="always"> If I already own it, always add another bottle</label><div class="toast" id="toast" hidden></div><div><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Done</button></div></div>
+  <div class="live" id="live" hidden><div class="vwrap"><video id="vid" playsinline muted></video><div class="aim"></div></div><p id="livetip">Point at the barcode</p><label class="batch"><input type="checkbox" id="batch"> Add mode: every scan goes straight to Owned</label><label class="batch" id="alwayswrap"><input type="checkbox" id="always"> If I already own it, always add another bottle</label><div class="toast" id="toast" hidden></div><div><button type="button" id="zoombtn" hidden>Zoom 1×</button><button type="button" id="torchbtn" hidden>Light</button><button type="button" id="snap">Use photo instead</button><button type="button" id="stop">Done</button></div></div>
   <div class="main">
     <div class="tagcol"><div class="tag" id="tag"></div></div>
     <div>
@@ -429,6 +429,16 @@ async function decode(file) {
     g.drawImage(img, 0, 0, w, h);
     try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c)))).getText(); } catch (e) {}
   }
+  // small barcode in a big photo: scan overlapping tiles at full resolution (centre first)
+  const T = [[.25, .25, .5, .5]];
+  for (const y of [0, .25, .5]) for (const x of [0, .25, .5]) T.push([x, y, .5, .5]);
+  for (const y of [0, .2, .4, .6, .8]) T.push([0, y, 1, .2]);
+  for (const [fx, fy, fw, fh] of T) {
+    const sx = img.width * fx, sy = img.height * fy, sw = img.width * fw, sh = img.height * fh, k = Math.min(2, 1600 / Math.max(sw, sh));
+    const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(c)))).getText(); } catch (e) {}
+  }
   return null;
 }
 
@@ -442,7 +452,7 @@ function camAllowed() {
 function stopLive() { clearTimeout(loop); clearTimeout(window._tipT); stream?.getTracks().forEach(t => t.stop()); stream = null; const v = $('vid'); v.pause(); v.srcObject = null; $('live').hidden = true; }
 // try strict -> loose constraints; a permission denial stops at once, a busy/odd camera gets the looser asks
 async function getCam() {
-  const asks = [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}}, audio: false}, {video: {facingMode: {ideal: 'environment'}}, audio: false}, {video: true, audio: false}];
+  const asks = [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}, focusMode: {ideal: 'continuous'}}, audio: false}, {video: {facingMode: {ideal: 'environment'}}, audio: false}, {video: true, audio: false}];
   let last = null;
   for (const a of asks) {
     try { return await navigator.mediaDevices.getUserMedia(a); }
@@ -457,7 +467,21 @@ function camWhy(e) {
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No usable camera found' + raw + '.';
   return 'Live camera failed' + raw + '.';
 }
-let camBusy = false;
+let camBusy = false, frameN = 0, zoomI = 0, torchOn = false;
+// continuous focus, zoom and torch where the phone's camera supports them
+async function camTune(s) {
+  const t = s.getVideoTracks()[0]; if (!t) return;
+  const caps = t.getCapabilities?.() || {};
+  const adv = {};
+  if (caps.focusMode?.includes('continuous')) adv.focusMode = 'continuous';
+  if (Object.keys(adv).length) await t.applyConstraints({advanced: [adv]}).catch(() => {});
+  const zb = $('zoombtn'), tb = $('torchbtn');
+  const zs = caps.zoom ? [1, 2, 3, 4].filter(z => z >= caps.zoom.min && z <= caps.zoom.max) : [];
+  zb.hidden = zs.length < 2; zoomI = 0; zb.textContent = 'Zoom 1×';
+  zb.onclick = async () => { zoomI = (zoomI + 1) % zs.length; await t.applyConstraints({advanced: [{zoom: zs[zoomI]}]}).catch(() => {}); zb.textContent = 'Zoom ' + zs[zoomI] + '×'; };
+  tb.hidden = !caps.torch; torchOn = false; tb.textContent = 'Light';
+  tb.onclick = async () => { torchOn = !torchOn; await t.applyConstraints({advanced: [{torch: torchOn}]}).catch(() => {}); tb.textContent = torchOn ? 'Light off' : 'Light'; };
+}
 async function startLive() {
   if (camBusy) return true;  // a start is already in progress (double tap)
   if (stream) stopLive();    // never open a second stream on top of one already running (it would never be released)
@@ -468,17 +492,27 @@ async function startLive() {
   if (document.visibilityState === 'hidden') { stopLive(); return true; }  // page went away while the camera was opening
   const v = $('vid'); v.srcObject = stream; $('live').hidden = false; await v.play().catch(() => {});
   const det = 'BarcodeDetector' in window ? new BarcodeDetector({formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e', 'code_128', 'qr_code', 'data_matrix']}) : null;
-  const c = document.createElement('canvas');
-  $('livetip').textContent = 'Point at the barcode or QR code';
+  const c = document.createElement('canvas'), crop = document.createElement('canvas');
+  camTune(stream);
+  $('livetip').textContent = 'Point at the barcode or QR code. Small bottle? Tap Zoom and hold the phone farther back so it can focus.';
   window._tipT = setTimeout(() => { if (stream) $('livetip').textContent = 'Not reading? Fill the frame with the barcode, hold steady in good light. Or tap Use photo instead: a sharp photo of the barcode often works.'; }, 6000);
   const tick = async () => {
     if (!stream) return;
     let code = null;
+    // rotate through: whole frame (fast detector), centre strip upscaled 2x (small barcodes), ZXing on the strip (detector misses)
+    const step = frameN++ % 3;
     try {
-      if (det) { const r = await det.detect(v); code = r[0]?.rawValue; }
-      else if (v.videoWidth && window.ZXing) {
-        c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
-        code = await decodeCanvas(c);
+      if (v.videoWidth) {
+        if (step === 0 && det) { const r = await det.detect(v); code = r[0]?.rawValue; }
+        else {
+          const W = v.videoWidth, H = v.videoHeight, sw = Math.round(W * .8), sh = Math.round(H * .4), sx = (W - sw) >> 1, sy = (H - sh) >> 1;
+          const k = Math.min(2, 2400 / sw);
+          crop.width = Math.round(sw * k); crop.height = Math.round(sh * k);
+          const g = crop.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(v, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
+          if (step === 1 && det) { const r = await det.detect(crop); code = r[0]?.rawValue; }
+          else if (window.ZXing) code = await decodeCanvas(crop);
+          if (!code && !det && step === 0 && window.ZXing) { c.width = W; c.height = H; c.getContext('2d').drawImage(v, 0, 0); code = await decodeCanvas(c); }
+        }
       }
     } catch (e) {}
     if (code && $('batch').checked) { batchHit(code); loop = setTimeout(tick, 250); }
