@@ -452,7 +452,7 @@ async function getCam() {
 }
 function camWhy(e) {
   const n = e?.name || 'Error', m = e?.message ? ': ' + e.message : '', raw = ' [' + n + m + ']';
-  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access was refused' + raw + '. Check Chrome site settings > Camera AND Android Settings > Apps > Chrome > Permissions > Camera.';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access was refused' + raw + '. If site and Android Chrome permissions are both Allowed: check the Camera access tile in quick settings, close other camera apps, or force-stop Chrome (Settings > Apps > Chrome > Force stop) or reboot; Android sometimes leaves the camera stuck.';
   if (n === 'NotReadableError' || n === 'AbortError' || n === 'TrackStartError') return 'Camera is busy or would not start' + raw + '. Close other apps/tabs using the camera (Lens, Camera, another scanner tab), then tap Scan again.';
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No usable camera found' + raw + '.';
   return 'Live camera failed' + raw + '.';
